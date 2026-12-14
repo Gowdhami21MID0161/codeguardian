@@ -1,0 +1,18 @@
+# Keep images small and free of secrets: only code is copied (see each Dockerfile).
+.git
+.venv
+.venv-tools
+.work
+.reports
+.env
+.env.*
+!.env.example
+infra/*.env
+infra/phase1.suffix
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+evaluation/
+tests/
+*.docx

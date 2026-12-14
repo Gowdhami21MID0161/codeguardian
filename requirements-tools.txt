@@ -1,0 +1,9 @@
+# Static analysers for analysis-mcp. Installed in their OWN environment (.venv-tools locally,
+# the analysis-mcp image in Phase 12): semgrep pins mcp<2, which would break our MCP servers.
+#   python -m venv .venv-tools
+#   .\.venv-tools\Scripts\python.exe -m pip install -r requirements-tools.txt
+# gitleaks is a Go binary: install it separately (pre-commit already builds one locally).
+semgrep==1.189.0
+bandit==1.9.4
+pip-audit==2.10.1
+ruff==0.17.7

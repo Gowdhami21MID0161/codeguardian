@@ -1,0 +1,22 @@
+# Install once:  .\.venv\Scripts\pre-commit install
+# Run on all files:  .\.venv\Scripts\pre-commit run --all-files
+exclude: ^evaluation/seeded_repo/   # deliberately vulnerable test code: never auto-fix it
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+      - id: detect-private-key
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.0
+    hooks:
+      - id: gitleaks

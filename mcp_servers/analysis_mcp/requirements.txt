@@ -1,0 +1,2 @@
+# Pinned in the repository's requirements.txt (shared by every CodeGuardian image).
+-r ../../requirements.txt

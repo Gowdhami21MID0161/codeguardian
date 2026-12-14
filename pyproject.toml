@@ -1,0 +1,26 @@
+[project]
+name = "codeguardian-ai"
+version = "0.1.0"
+description = "Agentic code review, vulnerability scanning and PR security gate on Azure"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["common"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+# The seeded test repo is deliberately vulnerable: never lint or "fix" it.
+extend-exclude = ["evaluation/seeded_repo", ".work", ".venv-tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = ["S101"]  # assert is fine in tests
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "E501"]  # tests hold long literal tool outputs
+"infra/check_all.py" = ["S603", "S607", "E501"]  # dev runner: fixed command table, no user input

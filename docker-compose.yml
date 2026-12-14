@@ -1,0 +1,152 @@
+# CodeGuardian AI - local stack: Orchestrator + 5 A2A agents (Phase 9) + 3 MCP servers (github-mcp: Phase 10).
+#
+#   $env:A2A_AUTH_SECRET = <32+ random characters>     # never commit it; Key Vault in Phase 12
+#   docker compose up --build -d
+#   POST http://127.0.0.1:8000/scans {"repo_url": "local:seeded_repo"}  (header X-User)
+#
+# Only the Orchestrator publishes a port (bound to 127.0.0.1); agents and MCP servers are reachable
+# only on the compose network. Agents call tools over MCP and have no database access.
+# USE_LLM defaults to false here: containers have no Azure identity until Phase 12 (managed identity).
+# GitHub (Phase 10, optional): set GITHUB_APP_ID, GITHUB_INSTALLATION_ID, GITHUB_PRIVATE_KEY (PEM text)
+# and WEBHOOK_SECRET in your shell. Only github-mcp (all GitHub calls) and repo-mcp (read token to
+# clone private repos) receive the App key; agents and the Orchestrator never see it.
+
+name: codeguardian
+
+x-common-env: &common-env
+  LOG_LEVEL: INFO
+  USE_LLM: ${USE_LLM:-false}
+  USE_MCP: "true"
+  REPO_MCP_URL: http://repo-mcp:8101/mcp
+  ANALYSIS_MCP_URL: http://analysis-mcp:8102/mcp
+  GITHUB_MCP_URL: http://github-mcp:8103/mcp
+  SCANNER_AGENT_URL: http://scanner-agent:8201
+  VALIDATOR_AGENT_URL: http://validator-agent:8202
+  REPORT_AGENT_URL: http://report-agent:8203
+  REPORT_VALIDATOR_AGENT_URL: http://report-validator-agent:8204
+  PR_GATE_AGENT_URL: http://pr-gate-agent:8205
+  A2A_AUTH_SECRET: ${A2A_AUTH_SECRET:?set A2A_AUTH_SECRET (32+ random characters) in your shell}
+  OTEL_INSTRUMENTATION_A2A_SDK_ENABLED: "false"
+
+x-github-app: &github-app
+  GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+  GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
+  GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+
+x-agent: &agent
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  depends_on:
+    repo-mcp: { condition: service_healthy }
+    analysis-mcp: { condition: service_healthy }
+
+services:
+  repo-mcp:
+    build: { context: ., dockerfile: mcp_servers/repo_mcp/Dockerfile }
+    image: codeguardian/repo-mcp:dev
+    environment:
+      <<: *github-app
+      LOG_LEVEL: INFO
+      REPO_WORK_ROOT: /work
+      REPO_ALLOW_LOCAL: ${REPO_ALLOW_LOCAL:-true}  # dev: lets local:<name> copy a sample repo
+      REPO_LOCAL_SOURCE_ROOT: /srv/samples
+    volumes:
+      - work:/work
+      - ./evaluation/seeded_repo:/srv/samples/seeded_repo:ro
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  analysis-mcp:
+    build: { context: ., dockerfile: mcp_servers/analysis_mcp/Dockerfile }
+    image: codeguardian/analysis-mcp:dev
+    environment:
+      LOG_LEVEL: INFO
+      REPO_WORK_ROOT: /work
+    volumes:
+      - work:/work:ro  # analysers read the workspace; they never modify it or run its code
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  github-mcp:
+    build: { context: ., dockerfile: mcp_servers/github_mcp/Dockerfile }
+    image: codeguardian/github-mcp:dev
+    environment: { <<: *github-app, LOG_LEVEL: INFO }
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  scanner-agent:
+    <<: *agent
+    build: { context: ., dockerfile: services/scanner_agent/Dockerfile }
+    image: codeguardian/scanner-agent:dev
+    environment: { <<: *common-env, AGENT_NAME: scanner }
+
+  validator-agent:
+    <<: *agent
+    build: { context: ., dockerfile: services/validator_agent/Dockerfile }
+    image: codeguardian/validator-agent:dev
+    environment: { <<: *common-env, AGENT_NAME: validator }
+
+  report-agent:
+    <<: *agent
+    build: { context: ., dockerfile: services/report_agent/Dockerfile }
+    image: codeguardian/report-agent:dev
+    environment: { <<: *common-env, AGENT_NAME: report }
+
+  report-validator-agent:
+    <<: *agent
+    build: { context: ., dockerfile: services/report_validator_agent/Dockerfile }
+    image: codeguardian/report-validator-agent:dev
+    environment: { <<: *common-env, AGENT_NAME: report-validator }
+
+  pr-gate-agent:
+    <<: *agent
+    build: { context: ., dockerfile: services/pr_gate_agent/Dockerfile }
+    image: codeguardian/pr-gate-agent:dev
+    depends_on:
+      github-mcp: { condition: service_healthy }
+    environment: { <<: *common-env, AGENT_NAME: pr-gate }
+
+  orchestrator:
+    build: { context: ., dockerfile: services/orchestrator/Dockerfile }
+    image: codeguardian/orchestrator:dev
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      <<: *common-env
+      AGENT_NAME: orchestrator
+      AGENT_TRANSPORT: a2a
+      MEMORY_BACKEND: ${MEMORY_BACKEND:-memory}
+      REPO_ALLOW_LOCAL: ${REPO_ALLOW_LOCAL:-true}
+      REPO_LOCAL_SOURCE_ROOT: /srv/samples
+      ALLOW_DEBUG_HOOKS: ${ALLOW_DEBUG_HOOKS:-false}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
+      REPO_ALLOWED_OWNERS: ${REPO_ALLOWED_OWNERS:-}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    volumes:
+      - reports:/app/.reports
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      scanner-agent: { condition: service_healthy }
+      validator-agent: { condition: service_healthy }
+      report-agent: { condition: service_healthy }
+      report-validator-agent: { condition: service_healthy }
+      pr-gate-agent: { condition: service_healthy }
+      github-mcp: { condition: service_healthy }
+
+volumes:
+  work:
+  reports:

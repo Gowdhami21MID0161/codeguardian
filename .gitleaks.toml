@@ -1,0 +1,8 @@
+# The seeded test repo contains FAKE credentials on purpose (they are the test cases).
+# Allow them in this project's own commits; analysis-mcp still scans that folder with default rules.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Deliberately seeded fake secrets"
+paths = ['''evaluation/seeded_repo/''']

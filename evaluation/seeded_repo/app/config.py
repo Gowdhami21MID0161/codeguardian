@@ -1,0 +1,15 @@
+"""Application settings."""
+
+import os
+
+DEBUG = True
+
+AWS_ACCESS_KEY_ID = "AKIA4XQ7RZ2M9KD3PLWT"
+AWS_SECRET_ACCESS_KEY = "q8Vb2Lr7Tn4Wx9Kc3Hj6Mf1Zp5Rs0Yd8Ge2Ua7Qi"
+
+GITHUB_TOKEN = "ghp_9fK2mQ7xL4vR8tN3wZ6pB1cY5hJ0dS7aE2gU"
+
+DATABASE_PATH = os.environ.get("DATABASE_PATH", "shop.db")
+DB_PASSWORD = "Sup3rS3cret!2024"
+
+PAGE_SIZE = 20

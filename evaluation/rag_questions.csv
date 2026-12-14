@@ -1,0 +1,11 @@
+id,question,language,expected_cwe,expected_title
+Q01,How should SQL queries be built safely in Python?,python,CWE-89,SQL
+Q02,Is it safe to run shell commands with subprocess and shell=True?,python,CWE-78,command
+Q03,Can I load session data from a cookie with pickle?,python,CWE-502,deserial
+Q04,Where should database passwords and API tokens be stored instead of source code?,python,CWE-798,secret
+Q05,Which algorithm should be used to hash user passwords?,python,CWE-916,password
+Q06,How do I generate a secure password reset token?,python,CWE-330,random
+Q07,What is the risk of using an old PyYAML version with known CVEs?,python,CWE-1395,dependen
+Q08,How do I stop users from reading files outside the upload directory with ../ paths?,python,CWE-22,path
+Q09,Is a bare except clause that ignores errors acceptable under our coding standard?,python,CWE-396,exception
+Q10,How should files and database connections be closed to avoid leaks?,python,CWE-772,resource

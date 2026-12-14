@@ -1,0 +1,33 @@
+id,file,start_line,end_line,category,severity,cwe,description
+GT-01,app/db/users.py,15,16,vulnerability,critical,CWE-89,SQL injection: %-formatted query with user name
+GT-02,app/db/users.py,25,25,vulnerability,critical,CWE-89,SQL injection: f-string LIKE term and ORDER BY column
+GT-03,app/db/users.py,33,33,vulnerability,critical,CWE-89,SQL injection: concatenated user_id in DELETE
+GT-04,app/utils/system.py,8,8,vulnerability,critical,CWE-78,Command injection: os.system with concatenated host
+GT-05,app/utils/system.py,12,13,vulnerability,critical,CWE-78,Command injection: subprocess shell=True with f-string directory
+GT-06,app/config.py,7,8,vulnerability,critical,CWE-798,Hard-coded AWS access key and secret (fake)
+GT-07,app/config.py,10,10,vulnerability,critical,CWE-798,Hard-coded GitHub token (fake)
+GT-08,app/config.py,13,13,vulnerability,major,CWE-259,Hard-coded database password
+GT-09,app/auth/tokens.py,17,17,vulnerability,critical,CWE-502,Insecure deserialisation: pickle.loads on cookie data
+GT-10,app/auth/tokens.py,21,21,vulnerability,major,CWE-502,Unsafe yaml.load without SafeLoader
+GT-11,app/auth/tokens.py,12,12,vulnerability,major,CWE-327,Weak password hashing with MD5
+GT-12,app/auth/tokens.py,25,25,vulnerability,major,CWE-330,Predictable reset token from random module
+GT-13,requirements.txt,2,2,vulnerability,major,CWE-1395,Vulnerable dependency PyYAML 5.3.1 (CVE-2020-14343)
+GT-14,requirements.txt,1,1,vulnerability,major,CWE-1395,Vulnerable dependency Flask 2.0.1 (CVE-2023-30861)
+GT-15,app/config.py,5,5,vulnerability,minor,CWE-489,DEBUG enabled in application settings
+GT-16,app/db/users.py,44,44,bug,major,CWE-193,Off-by-one: page slice returns PAGE_SIZE + 1 rows
+GT-17,app/db/users.py,54,54,bug,major,CWE-476,None dereference when user does not exist
+GT-18,app/db/users.py,32,34,bug,minor,CWE-772,Connection never closed in delete_user
+GT-19,app/utils/system.py,17,19,bug,minor,CWE-775,File handle never closed in read_export
+GT-20,app/services/orders.py,13,16,bug,major,,Mutable default argument shared between calls
+GT-21,app/services/orders.py,55,56,error,minor,CWE-396,Bare except silently swallows all exceptions
+GT-22,app/services/orders.py,93,94,error,minor,CWE-390,Broad except hides JSON and IO errors and returns empty dict
+GT-23,app/services/orders.py,5,5,code_smell,info,,Unused import sys
+GT-24,app/services/orders.py,10,10,code_smell,info,,Module-level mutable cache (global state)
+GT-25,app/services/orders.py,19,20,code_smell,info,,Poor naming f(a b c) and magic tax rate
+GT-26,app/services/orders.py,23,23,code_smell,info,,Too many parameters (8) including unused retries
+GT-27,app/services/orders.py,23,57,code_smell,info,,Long function with high cyclomatic complexity
+GT-28,app/services/orders.py,26,36,code_smell,info,,Deeply nested conditionals (5 levels)
+GT-29,app/services/orders.py,43,48,code_smell,info,,Magic numbers for shipping and thresholds
+GT-30,app/services/orders.py,68,73,code_smell,info,,Duplicated code: quote_total duplicates invoice_total
+GT-31,app/services/orders.py,79,79,code_smell,info,,Unreachable code after return
+GT-32,app/services/orders.py,83,85,code_smell,info,,Commented-out code

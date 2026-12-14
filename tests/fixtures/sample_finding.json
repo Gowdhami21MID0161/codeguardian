@@ -1,0 +1,17 @@
+{
+  "id": "CG-0007",
+  "category": "vulnerability",
+  "severity": "critical",
+  "title": "SQL injection through string-formatted query",
+  "file_path": "app/db/users.py",
+  "start_line": 42,
+  "end_line": 47,
+  "evidence": "query = \"SELECT * FROM users WHERE name = '%s'\" % name",
+  "explanation": "User-controlled input is concatenated into the SQL statement, allowing an attacker to alter the query.",
+  "rule_id": "B608",
+  "cwe": "CWE-89",
+  "owasp": "A03:2021 Injection",
+  "suggested_fix": "Use a parameterised query: cursor.execute(\"SELECT * FROM users WHERE name = %s\", (name,))",
+  "confidence": 0.94,
+  "validated": true
+}

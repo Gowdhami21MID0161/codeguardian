@@ -1,0 +1,4 @@
+# Forced gitleaks config: default rules only. Passed explicitly so a scanned repo's own
+# .gitleaks.toml (untrusted) cannot allowlist its secrets.
+[extend]
+useDefault = true
