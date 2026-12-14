@@ -35,3 +35,5 @@ $env:REPO_ALLOW_LOCAL="true"; $env:REPO_LOCAL_SOURCE_ROOT="$PWD\evaluation"
 ```
 
 Versions: agent-framework-core 1.27.0, agent-framework-openai 1.18.2, azure-ai-projects 2.12.0, langgraph 1.3.3.
+
+This comparison was written in Phase 11 of the capstone.
