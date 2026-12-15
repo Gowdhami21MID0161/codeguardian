@@ -1,0 +1,149 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "## CodeGuardian AI\nScans, gate decisions, quality and cost. Source: OpenTelemetry metrics from `common/telemetry.py` (`codeguardian.*`). Token cost uses gpt-4.1-mini list prices set in the query (USD per 1M tokens: input 0.40, output 1.60); change them if your price differs."
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Scans per day by status"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.scans\" | summarize scans = sum(valueSum) by bin(timestamp, 1d), status = tostring(customDimensions.status)",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "barchart"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Average scan duration (seconds) by mode"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.scan.duration\" | summarize avg_seconds = round(sum(valueSum) / sum(valueCount), 1), p_max = max(valueMax) by mode = tostring(customDimensions.mode)",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### PR gate decisions (block rate)"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.gate.decisions\" | summarize n = sum(valueSum) by decision = tostring(customDimensions.decision) | extend share = round(100.0 * n / toscalar(customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.gate.decisions\" | summarize sum(valueSum)), 1)",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "piechart"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Validator rejection rate"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let rejected = toscalar(customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.validator.rejected\" | summarize sum(valueSum)); let kept = toscalar(customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.findings\" | summarize sum(valueSum)); print rejected = rejected, kept = kept, rejection_rate_pct = round(100.0 * rejected / (rejected + kept), 1)",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Findings by severity and category"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.findings\" | summarize n = sum(valueSum) by severity = tostring(customDimensions.severity), category = tostring(customDimensions.category) | order by n desc",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Tokens and cost per scan"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let scans = toscalar(customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.scans\" | summarize sum(valueSum)); customMetrics | where timestamp > ago(30d) | where name == \"codeguardian.llm.tokens\" | summarize tokens = sum(valueSum) by kind = tostring(customDimensions.kind) | summarize input = sumif(tokens, kind == \"input\"), output = sumif(tokens, kind == \"output\") | extend scans = scans, tokens_per_scan = round((input + output) / scans), usd_per_scan = round((input * 0.40 + output * 1.60) / 1e6 / scans, 4)",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### A2A calls and tool calls per day"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "customMetrics | where timestamp > ago(30d) | where name in (\"codeguardian.a2a.calls\", \"codeguardian.tool_calls\") | summarize n = sum(valueSum) by bin(timestamp, 1d), name",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "timechart"
+      }
+    },
+    {
+      "type": 1,
+      "content": {
+        "json": "### Failed scans (errors in logs)"
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "traces | where timestamp > ago(7d) and message in (\"scan crashed\", \"scan metrics\") | where tostring(customDimensions.status) == \"failed\" or message == \"scan crashed\" | project timestamp, message, scan_id = tostring(customDimensions.scan_id) | order by timestamp desc",
+        "size": 0,
+        "queryType": 0,
+        "resourceType": "microsoft.insights/components",
+        "visualization": "table"
+      }
+    }
+  ],
+  "fallbackResourceIds": [],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

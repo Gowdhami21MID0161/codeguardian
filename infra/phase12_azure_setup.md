@@ -35,21 +35,22 @@ deploy script can log in with `az login --service-principal` (no interactive `az
 1. Search **Storage accounts** → **Create**.
 2. Resource group `rg-codeguardian-dev`, name `stcodeguardgowdhami`, region Central India,
    performance **Standard**, redundancy **LRS** → **Review + create** → **Create**.
-3. Open it → **Data storage → File shares** → **+ File share**: create `work`, then `reports`
-   (tier Transaction optimized).
+3. Open it → **Data storage → File shares** → **+ File share** → name `work`
+   (tier Transaction optimized) → **Create**. (The scan workspace: repo-mcp writes the cloned code here.)
 4. **Data storage → Containers** → **+ Container** → name `reports`, access level **Private**.
 5. **Security + networking → Access keys** → keep this page open for step 6.
 
 Then connect the file shares to the environment:
 
-6. Open `cae-codeguard-gowdhami` → **Settings → Azure Files** → **Add**, twice:
+6. Open `cae-codeguard-gowdhami` → **Settings → Azure Files** → **Add**, twice (same share, two modes):
 
    | Name | Storage account name | Storage account key | File share | Access mode |
    |---|---|---|---|---|
    | `work` | `stcodeguardgowdhami` | key1 from step 5 | `work` | Read/Write |
-   | `reports` | `stcodeguardgowdhami` | key1 from step 5 | `reports` | Read/Write |
+   | `work-ro` | `stcodeguardgowdhami` | key1 from step 5 | `work` | Read only |
 
-   (The repo-mcp container writes the cloned repo to `work`; analysis-mcp mounts it read-only.)
+   (repo-mcp writes the cloned repo through `work`; analysis-mcp only gets `work-ro`, so the analysers can
+   read the code but never change it. Reports go to the Blob container `reports`.)
 
 ## Step 6 — Key Vault (secrets the containers need)
 1. Search **Key vaults** → **Create**. Resource group `rg-codeguardian-dev`, name `kv-codeguard-gowdhami`,
@@ -57,17 +58,24 @@ Then connect the file shares to the environment:
    control**. **Create**.
 2. Give **yourself** permission to add secrets: the vault → **Access control (IAM)** → **Add role
    assignment** → role **Key Vault Secrets Officer** → members: your own user → **Review + assign**.
-3. The vault → **Objects → Secrets** → **Generate/Import**, three secrets:
-
-   | Secret name | Value |
-   |---|---|
-   | `a2a-auth-secret` | a random value: run the command below and paste the output |
-   | `webhook-secret` | the value after `WEBHOOK_SECRET=` in `.env` (line 67) (same as in the GitHub App) |
-   | `github-app-key` | the whole text of `infra\github-app.pem`, including the BEGIN/END lines |
+3. Run this command twice and keep the two outputs (random values):
 
    ```powershell
    $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
    ```
+
+4. The vault → **Objects → Secrets** → **Generate/Import**, one secret per row:
+
+   | Secret name | Value | Needed |
+   |---|---|---|
+   | `a2a-auth-secret` | the first random value | yes |
+   | `api-keys` | `gowdhami:` followed by the second random value, e.g. `gowdhami:AbC...=` | yes |
+   | `webhook-secret` | the value after `WEBHOOK_SECRET=` in `.env` (line 67), same as in the GitHub App | yes |
+   | `github-app-key` | the whole text of `infra\github-app.pem`, including the BEGIN/END lines | after the GitHub App exists |
+
+   `api-keys` protects the public orchestrator API: every call must send that key (the old `X-User`
+   header is refused in Azure). Put the second random value (without `gowdhami:`) in `.env` as
+   `ORCHESTRATOR_API_TOKEN=...` so the check scripts on this computer can call the API.
 
 ## Step 7 — Roles for the managed identity `id-codeguard`
 For each row: open the resource → **Access control (IAM)** → **Add role assignment** → pick the role →
@@ -105,9 +113,20 @@ KEYVAULT_URL=https://kv-codeguard-gowdhami.vault.azure.net/
 BLOB_ACCOUNT_URL=https://stcodeguardgowdhami.blob.core.windows.net/
 ```
 
-Then tell Claude. Claude writes and runs the deploy script (build images in ACR, create the 9 Container
-Apps with internal ingress except the orchestrator, secret refs to Key Vault, scale 1–5) and gives you the
-orchestrator URL.
+Then run the deploy script (or tell Claude to run it). It logs in with the service principal, builds the
+9 images in the registry (tagged with the git commit), gives `id-codeguard` the Cosmos DB data role, and
+creates or updates the 9 Container Apps (only the orchestrator public; secrets as Key Vault references;
+scale 1–5, orchestrator 1). About 20–30 minutes the first time:
+
+```powershell
+.\infra\phase12_deploy.ps1
+```
+
+It prints the orchestrator URL. Then check it end to end:
+
+```powershell
+.\.venv\Scripts\python.exe infra\phase12_check.py --url https://orchestrator.<domain> --repo https://github.com/Gowdhami21MID0161/codeguardian
+```
 
 ## Step 10 — After deploy: point GitHub at Azure
 GitHub → your App → **General** → **Webhook URL** =

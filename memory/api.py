@@ -7,11 +7,11 @@ No `from __future__ import annotations` here: FastAPI must resolve the Annotated
     GET  /repos/{owner}/{name}/runs
     GET  /repos/{owner}/{name}/runs/{scan_id}
 
-Who is calling comes from `current_user`, a dependency. Until Phase 9 adds real authentication it
-reads the X-User header, which is only acceptable for local development; Phase 9 replaces it with the
-verified identity (Entra ID token / GitHub login) and the router code does not change.
+Who is calling comes from `current_user`, a dependency: a bearer API key from API_KEYS (Key Vault in
+Azure, Phase 12), or the X-User header for local development only (refused when REQUIRE_API_AUTH=true).
 """
 
+import hmac
 import re
 from collections.abc import Callable
 from typing import Annotated
@@ -40,8 +40,34 @@ class FeedbackIn(BaseModel):
         return v
 
 
-async def current_user(x_user: Annotated[str | None, Header()] = None) -> str:
-    """Dev-only identity. Replaced in Phase 9 by the authenticated caller."""
+def _api_users(raw: str) -> list[tuple[str, str]]:
+    users = []
+    for item in raw.split(","):
+        user, _, token = item.strip().partition(":")
+        if USER_RE.match(user) and len(token) >= 24:
+            users.append((user, token))
+    return users
+
+
+async def current_user(
+    authorization: Annotated[str | None, Header()] = None,
+    x_user: Annotated[str | None, Header()] = None,
+) -> str:
+    """The caller. With API_KEYS configured: the user whose bearer token matches (constant-time compare).
+    X-User is a dev-only fallback and is refused when REQUIRE_API_AUTH is set (the deployed orchestrator)."""
+    from common.config import get_settings
+
+    s = get_settings()
+    if s.api_keys:
+        scheme, _, token = (authorization or "").partition(" ")
+        if scheme.lower() == "bearer" and token:
+            for user, expected in _api_users(s.api_keys.get_secret_value()):
+                if hmac.compare_digest(token.encode(), expected.encode()):
+                    return user
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "valid API key required",
+                            headers={"WWW-Authenticate": "Bearer"})  # fmt: skip
+    if s.require_api_auth:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "API authentication is required but not configured")
     if not x_user or not USER_RE.match(x_user):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "caller identity required")
     return x_user

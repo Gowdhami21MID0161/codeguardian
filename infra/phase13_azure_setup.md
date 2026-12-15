@@ -43,8 +43,16 @@ Do not merge them.
 ### Step 5 — Look at the results with Claude
 - Application Insights → **Workbooks** → open **CodeGuardian** (Claude provides it): scans/day, average
   duration, block rate, validator rejection rate, token cost per scan.
-- `evaluation/results/evaluation_sheet.md`: every target with PASS / not met and the numbers.
+- `docs/evaluation_sheet.md`: every target with PASS / not met and the numbers.
 - Take screenshots of both for Phase 14.
+
+## After the Azure steps: redeploy and import the dashboard
+1. Re-run `.\infra\phase12_deploy.ps1`: it sees the new Key Vault secret `appinsights-connection-string`
+   and gives it to every app (telemetry switches on by itself).
+2. Application Insights `appi-codeguard-gowdhami` → **Workbooks** → **+ New** → **Advanced editor** (`</>`)
+   → Gallery template → replace everything with the content of `infra/phase13_workbook.json` → **Apply**
+   → **Save** as `CodeGuardian`.
+3. Run a few scans (or the 10-PR evaluation); the tiles fill within a few minutes.
 
 ## Claude's part
 - Add OpenTelemetry to every service (traces across A2A hops share one scan id) and custom metrics.
