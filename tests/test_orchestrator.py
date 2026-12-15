@@ -36,7 +36,7 @@ def make_client(tmp_path, reviewer=None, analysis=None, **kw):
             tb.analysis = analysis
         return Deps(settings=settings_, toolbox=tb, store=store, sink=sink, reviewer=reviewer, use_llm=False)
 
-    return TestClient(create_app(s, deps))
+    return TestClient(create_app(s, deps), headers={"X-User": "dev"})
 
 
 def start(c, **body) -> str:
@@ -237,7 +237,7 @@ def test_api_input_validation(tmp_path):
             == 422
         )
         assert post({"repo_url": "local:seeded_repo", "changed_files": ["a.py"]}).status_code == 422
-        assert post({"repo_url": "local:seeded_repo"}, {}).status_code == 401
+        assert post({"repo_url": "local:seeded_repo"}, {"X-User": ""}).status_code == 401
         assert c.get("/scans/scan-000000000000").status_code == 404
         assert c.get("/scans/not-a-scan-id").status_code == 422
         assert c.get("/health").json() == {"status": "ok"}

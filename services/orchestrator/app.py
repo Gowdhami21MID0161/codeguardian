@@ -14,6 +14,7 @@ No `from __future__ import annotations`: FastAPI must resolve the Annotated depe
 import asyncio
 import contextlib
 import re
+import time
 import uuid
 from collections import OrderedDict
 from collections.abc import AsyncIterator
@@ -26,7 +27,9 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field, field_validator
 
 from common.config import Settings, get_settings
-from common.logging import get_logger
+from common.logging import get_logger, scan_context
+from common.telemetry import record_scan
+from common.telemetry import setup as setup_telemetry
 from memory.api import build_router, current_user
 from memory.checkpointer import DocCheckpointSaver
 from memory.store import MemoryStore
@@ -135,6 +138,7 @@ class Orchestrator:
 
     async def _run(self, scan_id: str, state: dict) -> None:
         async with self.sem:
+            t0 = time.monotonic()
             try:
                 # the graph enforces the budget per node; this is the backstop for anything that hangs
                 await asyncio.wait_for(
@@ -143,6 +147,16 @@ class Orchestrator:
             except Exception as e:
                 log.exception("scan crashed", extra={"scan_id": scan_id})
                 await self._record_crash(scan_id, state, f"{type(e).__name__}: {e}"[:300])
+            await self._metrics(scan_id, time.monotonic() - t0)
+
+    async def _metrics(self, scan_id: str, duration_s: float) -> None:
+        """Phase 13: one metrics record per finished scan; never affects the scan result."""
+        try:
+            snap = await self.graph.aget_state(self.config(scan_id))
+            with scan_context(scan_id):
+                record_scan(dict(snap.values or {}), duration_s)
+        except Exception:
+            log.warning("could not record scan metrics", extra={"scan_id": scan_id})
 
     async def _record_crash(self, scan_id: str, state: dict, error: str) -> None:
         """The graph could not reach its fail node: store a failed run so nothing looks approved."""
@@ -229,6 +243,7 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        setup_telemetry("orchestrator")
         if settings.use_llm and settings.agent_transport == "local":
             await asyncio.to_thread(_warm_up)  # heavy first imports off the event loop, before traffic
         tables = await asyncio.to_thread(open_tables, settings.memory_backend, settings)
@@ -275,11 +290,11 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
         }
 
     @app.get("/scans/{scan_id}")
-    async def get_scan(scan_id: ScanId, o: Orch) -> dict:
+    async def get_scan(scan_id: ScanId, o: Orch, user: User) -> dict:
         return await o.snapshot(scan_id)
 
     @app.get("/scans/{scan_id}/report", response_model=None)
-    async def get_report(scan_id: ScanId, o: Orch, format: Literal["json", "md"] = Query("json")):
+    async def get_report(scan_id: ScanId, o: Orch, user: User, format: Literal["json", "md"] = Query("json")):
         report = await o.report(scan_id)
         return (
             PlainTextResponse(render_markdown(report), media_type="text/markdown")

@@ -65,6 +65,7 @@ class ScanState(TypedDict, total=False):
     file_groups: list[list[str]]
     candidate_findings: Annotated[list[dict], operator.add]  # fan-out branches append here
     review_errors: Annotated[list[str], operator.add]
+    token_usage: Annotated[list[dict], operator.add]  # scanner LLM usage per fan-out branch
     validation: dict
     validated_findings: list[dict]
     history: dict
@@ -258,7 +259,11 @@ def build_graph(d: Deps) -> StateGraph:
             },
         )
         findings = [Finding.model_validate(f).model_dump(mode="json") for f in out.get("findings") or []]
-        return {"candidate_findings": findings, "review_errors": list(out.get("errors") or [])}
+        return {
+            "candidate_findings": findings,
+            "review_errors": list(out.get("errors") or []),
+            "token_usage": [out.get("tokens") or {}],
+        }
 
     @guarded("validate_findings")
     async def validate_findings(state: ScanState) -> dict:
@@ -266,6 +271,9 @@ def build_graph(d: Deps) -> StateGraph:
             return {}
         if state.get("review_errors"):
             return {"failed": True, "errors": [f"scan incomplete: {e}" for e in state["review_errors"]]}
+        used = sum(int(t.get("input", 0)) + int(t.get("output", 0)) for t in state.get("token_usage") or [])
+        if used > s.max_tokens_per_scan:  # cost limit (rule 8): over budget is not a trustworthy scan
+            return {"failed": True, "errors": [f"token budget exceeded: {used} > {s.max_tokens_per_scan}"]}
         static = [Finding.model_validate(f) for f in state.get("static_findings", [])]
         llm = [Finding.model_validate(f) for f in state.get("candidate_findings", [])]
         merged = _merge(static, llm)

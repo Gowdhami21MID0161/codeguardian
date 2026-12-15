@@ -18,10 +18,14 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 import httpx
 
 ok = True
+
+
+AUTH = {"X-User": "phase10-check"}  # local dev; --token sends a bearer API key (deployed orchestrator)
 
 
 def check(cond: bool, label: str) -> None:
@@ -32,7 +36,7 @@ def check(cond: bool, label: str) -> None:
 
 def wait(base: str, sid: str) -> dict:
     for _ in range(900):
-        s = httpx.get(f"{base}/scans/{sid}").json()
+        s = httpx.get(f"{base}/scans/{sid}", headers=AUTH).json()
         if s["status"] not in ("queued", "running"):
             return s
         time.sleep(1)
@@ -40,7 +44,7 @@ def wait(base: str, sid: str) -> dict:
 
 
 def scan_pr(base: str, owner: str, repo: str, number: int) -> dict:
-    r = httpx.post(f"{base}/github/{owner}/{repo}/pulls/{number}/scan", headers={"X-User": "phase10-check"})
+    r = httpx.post(f"{base}/github/{owner}/{repo}/pulls/{number}/scan", headers=AUTH)
     if r.status_code != 202:
         raise SystemExit(f"PR #{number}: {r.status_code} {r.text[:300]}")
     info = r.json()
@@ -65,7 +69,15 @@ def main() -> int:
     ap.add_argument("--repo")
     ap.add_argument("--sqli-pr", type=int)
     ap.add_argument("--docs-pr", type=int)
+    ap.add_argument("--token", help="orchestrator API key (Phase 12); default: ORCHESTRATOR_API_TOKEN")
     a = ap.parse_args()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from common.config import get_settings
+
+    token = a.token or (get_settings().orchestrator_api_token or None)
+    if token:
+        AUTH.clear()
+        AUTH["Authorization"] = f"Bearer {token if isinstance(token, str) else token.get_secret_value()}"
 
     print("1) webhook signature")
     body = json.dumps({"action": "opened"}).encode()

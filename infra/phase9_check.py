@@ -48,7 +48,7 @@ def run(body: dict) -> tuple[str, dict]:
     r.raise_for_status()
     sid = r.json()["scan_id"]
     for _ in range(600):
-        s = httpx.get(f"{BASE}/scans/{sid}").json()
+        s = httpx.get(f"{BASE}/scans/{sid}", headers=H).json()
         if s["status"] not in ("queued", "running"):
             return sid, s
         time.sleep(1)
@@ -96,7 +96,7 @@ skills = [h["skill"] for h in s2["hops"]]
 print(f"   {sid2}: status={s2['status']} attempts={s2['report_attempts']} build/validate calls="
       f"{skills.count('build_report')}/{skills.count('validate_report')}")  # fmt: skip
 check(s2["status"] == "failed" and s2["report_attempts"] == 3, "loops back twice, then fails")
-check(httpx.get(f"{BASE}/scans/{sid2}/report").status_code == 409, "no report published")
+check(httpx.get(f"{BASE}/scans/{sid2}/report", headers=H).status_code == 409, "no report published")
 
 print("3) agents refuse calls without the Orchestrator's token (from inside the network)")
 probe = (

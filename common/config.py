@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     search_index: str = "security-knowledge"
     embed_dimensions: int = 1536  # text-embedding-3-small
     rag_top_k: int = 5  # spec 4.6: small top-k (4 to 6)
+    rag_enabled: bool = True  # Phase 13 comparison: scanner without the knowledge tool
+    scanner_prompt_version: str = "scanner-v2"  # Phase 13 comparison (services/scanner_agent/prompts.py)
     cosmos_endpoint: str | None = None
     # Local dev without `az login` (portal -> resource -> Keys). .env only, never committed; in Azure the
     # managed identity is used and these stay empty.
@@ -108,6 +110,9 @@ class Settings(BaseSettings):
     # Safety and cost limits: exceeding any of them fails closed
     max_files: int = 200
     max_tokens_per_file: int = 8000
+    max_tokens_per_scan: int = (
+        400_000  # LLM input+output tokens of the scanner; above it the scan fails closed
+    )
     scan_timeout_seconds: int = 600
     max_tool_calls: int = 50
     max_report_retries: int = 2
@@ -124,6 +129,11 @@ class Settings(BaseSettings):
     max_concurrent_scans: int = 2
     scan_group_size: int = 2  # files per fan-out branch of the LLM review
     repo_allowed_owners: str = ""  # comma list of GitHub owners that may be scanned; empty = any (dev only)
+    # Orchestrator API callers (Phase 12): "user:token,user2:token2" from Key Vault. When set, callers
+    # must send "Authorization: Bearer <token>"; REQUIRE_API_AUTH=true (cloud) refuses X-User fallback.
+    api_keys: SecretStr | None = None
+    require_api_auth: bool = False
+    orchestrator_api_token: SecretStr | None = None  # client side: this machine's key for the deployed API
     allow_debug_hooks: bool = False  # dev only: lets POST /scans corrupt the report to test the retry loop
     max_validate_findings: int = 80  # findings the Code Validator sends to the LLM (most severe first)
     max_report_judgements: int = 25  # findings the Report Validator's LLM reviews (most severe first)

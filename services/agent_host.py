@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from common.a2a_server import create_agent_app
 from common.config import Settings, get_settings
+from common.telemetry import setup as setup_telemetry
 from services.agents import REGISTRY, agent_url
 from services.runtime import AgentRuntime
 from services.scanner_agent.toolbox import open_toolbox
@@ -23,6 +24,7 @@ def create_service(
 ) -> FastAPI:
     """`runtime` lets tests inject fakes; otherwise one is built from settings at startup."""
     settings = settings or get_settings()
+    setup_telemetry(f"{agent}-agent")
     module = REGISTRY[agent]
     info = module.AGENT
 

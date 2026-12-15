@@ -45,6 +45,10 @@ def handlers(rt: AgentRuntime) -> dict[str, Handler]:
         rv = await ScannerAgent(rt.toolbox, rt.settings, rt.reviewer).review_files(
             p["workspace"], list(p["files"]), static
         )
-        return {"findings": [f.model_dump(mode="json") for f in rv.findings], "errors": rv.errors}
+        return {
+            "findings": [f.model_dump(mode="json") for f in rv.findings],
+            "errors": rv.errors,
+            "tokens": rv.tokens,
+        }
 
     return {"static_scan": static_scan, "scan_files": scan_files}

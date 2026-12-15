@@ -248,7 +248,7 @@ def orchestrator(tmp_path, urls: dict[str, str], github=None, **extra) -> TestCl
         return Deps(settings=settings_, toolbox=tb, store=store, sink=sink, use_llm=False,
                     agents=A2AAgents(settings_), github=github)  # fmt: skip
 
-    return TestClient(create_app(s, deps))
+    return TestClient(create_app(s, deps), headers={"X-User": "dev"})
 
 
 def wait(c, sid, timeout=240) -> dict:

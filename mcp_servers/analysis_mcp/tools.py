@@ -108,7 +108,14 @@ class AnalysisTools:
                 except ToolFailed as e:
                     errors.append(f"{rel}: {e}")
                     continue
-                f, e = pip_audit.normalise(json.loads(out), base, rel)
+                try:
+                    data = json.loads(out)
+                except json.JSONDecodeError:
+                    # e.g. an unpinned requirement: pip-audit refuses it in --no-deps mode (nothing is
+                    # installed). Fail closed with a clear reason instead of a JSON error.
+                    errors.append(f"{rel}: pip-audit gave no report (unpinned requirements?)")
+                    continue
+                f, e = pip_audit.normalise(data, base, rel)
                 findings += f
                 errors += e
             return findings, errors
