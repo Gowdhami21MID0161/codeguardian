@@ -29,7 +29,7 @@ from common.logging import get_logger, mask_secrets, scan_context
 from common.models import Category, Finding
 from mcp_servers.analysis_mcp.normalisers.base import CWE_TO_OWASP, SECRET_CWES, mask_secret, parse_cwe
 from rag.chunking import count_tokens, load_corpus
-from services.scanner_agent.prompts import PROMPT_VERSION, SYSTEM, USER_TEMPLATE, wrap_untrusted
+from services.scanner_agent.prompts import PROMPT_VERSION, USER_TEMPLATE, system_prompt, wrap_untrusted
 from services.scanner_agent.ranking import CODE_EXTS, rank_files
 from services.scanner_agent.schemas import FileReview, LlmFinding
 from services.scanner_agent.toolbox import Toolbox, read_lines
@@ -127,8 +127,10 @@ class LangChainReviewer:
 
         self.agent = create_agent(
             model=llm,
-            tools=[knowledge_tool, read_code, search_code],
-            system_prompt=SYSTEM,
+            tools=[knowledge_tool, read_code, search_code]
+            if settings.rag_enabled
+            else [read_code, search_code],
+            system_prompt=system_prompt(settings.scanner_prompt_version),
             response_format=ToolStrategy(FileReview),
             middleware=[
                 ToolCallLimitMiddleware(run_limit=settings.max_tool_calls_per_file, exit_behavior="continue"),
@@ -198,6 +200,7 @@ class ScannerAgent:
             reviews=sorted(rv.stats, key=lambda s: -s.score),
             tokens=rv.tokens,
             errors=rv.errors,
+            prompt_version=self.s.scanner_prompt_version,
         )
 
     async def static_pass(self, repo: str, only_files: list[str] | None = None) -> StaticPass:
@@ -311,7 +314,7 @@ class ScannerAgent:
                 explanation=clean(
                     d.explanation + (f"\nSource: {d.source_citation}" if d.source_citation else "")
                 ),
-                rule_id=f"llm:{PROMPT_VERSION}",
+                rule_id=f"llm:{self.s.scanner_prompt_version}",
                 cwe=cwe,
                 owasp=owasp,
                 suggested_fix=clean(d.suggested_fix),

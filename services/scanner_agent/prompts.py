@@ -39,7 +39,24 @@ RULES
    (e.g. a function that never closes its connection).
 """
 
+SYSTEM_BASE = SYSTEM
 SYSTEM += "\n" + CATEGORY_GUIDE + "\n"
+
+# Phase 13 comparison: the same rules with and without the shared category definitions (an ablation of
+# the Phase 6 fix). Select with SCANNER_PROMPT_VERSION; the default is PROMPT_VERSION.
+PROMPTS = {
+    PROMPT_VERSION: SYSTEM,
+    "scanner-v2-noguide": SYSTEM_BASE.replace(
+        "Category: use the definitions at the end of these instructions.", "Category: choose the best fit."
+    ),
+}
+
+
+def system_prompt(version: str) -> str:
+    if version not in PROMPTS:
+        raise ValueError(f"unknown scanner prompt version {version!r}; known: {sorted(PROMPTS)}")
+    return PROMPTS[version]
+
 
 USER_TEMPLATE = """File: {path}
 Language: {language}

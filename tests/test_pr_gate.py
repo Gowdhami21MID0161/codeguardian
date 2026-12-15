@@ -97,7 +97,7 @@ def client(tmp_path, gh: FakeGitHub, analysis=None, **kw) -> TestClient:
         return Deps(settings=settings_, toolbox=tb, store=store, sink=LocalReportSink(tmp_path / "reports"),
                     use_llm=False, github=gh, github_writer=gh)  # fmt: skip
 
-    return TestClient(create_app(s, deps))
+    return TestClient(create_app(s, deps), headers={"X-User": "dev"})
 
 
 def event(action="opened", number=7, owner="acme", installation=42, sha=SHA) -> dict:
@@ -333,7 +333,9 @@ def test_github_write_failure_fails_closed(tmp_path):
 def test_manual_trigger_reads_the_pr_head(tmp_path):
     gh = FakeGitHub(["README.md"])
     with client(tmp_path, gh) as c:
-        assert c.post("/github/acme/shop/pulls/7/scan").status_code == 401  # needs a user
+        assert (
+            c.post("/github/acme/shop/pulls/7/scan", headers={"X-User": ""}).status_code == 401
+        )  # needs a user
         r = c.post("/github/acme/shop/pulls/7/scan", headers={"X-User": "dev1"})
         assert r.status_code == 202 and r.json()["head_sha"] == SHA
         assert wait(c, r.json()["scan_id"])["status"] == "passed"
