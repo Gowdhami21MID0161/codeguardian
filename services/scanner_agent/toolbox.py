@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import re
 from collections.abc import AsyncIterator
-from typing import Any, Protocol
+from typing import Protocol
 
 from common.config import Settings
 
@@ -59,38 +58,31 @@ class LocalToolbox:
 
 
 class McpToolbox:
-    """Calls repo-mcp and analysis-mcp over streamable HTTP. Use as an async context manager."""
+    """Calls repo-mcp and analysis-mcp over streamable HTTP, one short connection per call
+    (common.mcp_client: survives server restarts, scaling and idle timeouts)."""
+
+    READ_ONLY = {"list_files", "read_file", "search_code", "get_file_hash", "run_all"}
 
     def __init__(self, repo_url: str, analysis_url: str, timeout: float = 600):
         self.urls = {"repo": repo_url, "analysis": analysis_url}
         self.timeout = timeout
-        self._sessions: dict[str, Any] = {}
-        self._stack: contextlib.AsyncExitStack | None = None
 
     async def __aenter__(self) -> McpToolbox:
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamable_http_client
-
-        self._stack = contextlib.AsyncExitStack()
-        for name, url in self.urls.items():
-            read, write = await self._stack.enter_async_context(streamable_http_client(url))
-            session = await self._stack.enter_async_context(ClientSession(read, write))
-            await session.initialize()
-            self._sessions[name] = session
         return self
 
     async def __aexit__(self, *exc) -> None:
-        if self._stack:
-            await self._stack.aclose()
+        return None
 
     async def _call(self, server: str, tool: str, **args) -> dict:
-        res = await asyncio.wait_for(self._sessions[server].call_tool(tool, args), self.timeout)
-        if getattr(res, "isError", False) or getattr(res, "is_error", False):
-            raise ToolError(f"{server}.{tool}: {res.content[0].text if res.content else 'error'}")
-        data = getattr(res, "structuredContent", None) or getattr(res, "structured_content", None)
-        if data is None:
-            data = json.loads(res.content[0].text)
-        return data["result"] if isinstance(data, dict) and set(data) == {"result"} else data
+        from common.mcp_client import ToolError as McpToolError
+        from common.mcp_client import call_tool
+
+        try:
+            return await call_tool(
+                self.urls[server], server, tool, args, timeout=self.timeout, idempotent=tool in self.READ_ONLY
+            )
+        except McpToolError as e:
+            raise ToolError(str(e)) from e
 
     async def clone_repo(self, url: str, ref: str = "main", name: str | None = None) -> dict:
         return await self._call("repo", "clone_repo", url=url, ref=ref, name=name)

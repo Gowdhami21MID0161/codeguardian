@@ -1,6 +1,6 @@
 # Install once:  .\.venv\Scripts\pre-commit install
 # Run on all files:  .\.venv\Scripts\pre-commit run --all-files
-exclude: ^evaluation/seeded_repo/   # deliberately vulnerable test code: never auto-fix it
+exclude: ^evaluation/(seeded_repo|samples)/   # deliberately vulnerable test code: never auto-fix it
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

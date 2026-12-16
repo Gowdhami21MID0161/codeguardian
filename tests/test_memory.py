@@ -257,6 +257,24 @@ def test_checkpointer_writes_idempotent_and_guards():
         DocCheckpointSaver(InMemoryTable("repo"))
 
 
+def test_checkpoint_of_a_large_scan_fits_in_one_cosmos_item():
+    """667 analyser findings (a real repo) once made the checkpoint > 2 MB and crashed the scan."""
+    import base64
+
+    from memory.tables import MAX_DOC_BYTES
+
+    saver = DocCheckpointSaver(InMemoryTable("thread_id"))
+    big = [f(i, path=f"pkg/module_{i % 150}.py", line=i % 400 + 1, evidence=f"value_{i} = compute(x, y)  # " + "z" * 1500)
+           for i in range(1500)]  # fmt: skip
+    state = {"findings": [x.model_dump(mode="json") for x in big]}
+    raw = len(saver.serde.dumps_typed(state)[1])
+    dumped = saver._dump(state)
+    assert raw > MAX_DOC_BYTES > len(dumped["b"])  # would not fit uncompressed; does compressed
+    assert saver._load(dumped) == state
+    legacy = {"t": "json", "b": base64.b64encode(b'{"a": 1}').decode()}  # stored before compression
+    assert saver._load(legacy) == {"a": 1}
+
+
 # ------------------------------------------------------------------ validator workspace handling (regressions)
 @pytest.fixture
 def tb(tmp_path):

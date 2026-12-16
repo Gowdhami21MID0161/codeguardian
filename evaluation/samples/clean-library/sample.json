@@ -1,0 +1,3 @@
+{"title": "Clean, typed utility library", "expected": "approve",
+ "about": "Small, well-typed money helpers with input validation and no risky calls.",
+ "look_for": ["No findings: the PR gate would approve", "The report still lists what was scanned and by which tools"]}

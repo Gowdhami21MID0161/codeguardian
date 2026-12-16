@@ -22,4 +22,8 @@ def serve(server: MCPServer, default_port: int) -> None:
     args = parser.parse_args()
     add_health(server)
     print(f"{server.name} listening on http://{args.host}:{args.port}/mcp")
-    server.run(transport="streamable-http", host=args.host, port=args.port)
+    # Stateless: no server-side session, so any replica can answer any request, a restart or the idle
+    # timeout never strands a client, and clients use one short connection per call.
+    server.run(
+        transport="streamable-http", host=args.host, port=args.port, stateless_http=True, json_response=True
+    )

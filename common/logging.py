@@ -33,6 +33,19 @@ _SECRET_PATTERNS = [
 _STD_ATTRS = set(logging.makeLogRecord({}).__dict__) | {"message", "asctime"}
 
 
+_QUOTED_LITERAL = re.compile(r"""(["'`])([^"'`\s]{4,})\1""")
+SECRET_CWE_IDS = {"CWE-259", "CWE-798", "CWE-321", "CWE-522"}
+
+
+def mask_finding_text(text: str, cwe: str | None = None, rule_id: str = "") -> str:
+    """Free text written about a finding (validator notes, rejection reasons). For a secret finding the
+    model tends to quote the value back, so every quoted literal is masked too ("Mai****")."""
+    text = mask_secrets(text or "")
+    if cwe in SECRET_CWE_IDS or rule_id.startswith("gitleaks:"):
+        text = _QUOTED_LITERAL.sub(lambda m: f"{m.group(1)}{m.group(2)[:3]}****{m.group(1)}", text)
+    return text
+
+
 def mask_secrets(text: str) -> str:
     """Replace anything that looks like a credential with a placeholder."""
     for pat in _SECRET_PATTERNS:

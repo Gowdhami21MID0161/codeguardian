@@ -46,7 +46,7 @@ with `fail` (block) and `human_review` (interrupt, reviewer override stored in C
 |---|---|
 | Scanner agent | Runs all analysers (fail closed), ranks risky files, LangChain agent reviews them with RAG and read-only tools; every AI finding must quote code at the reported lines |
 | Code Validator | Re-checks every finding, removes false positives, adjusts severity; tool-backed critical/major vulnerabilities cannot be dismissed |
-| Report agent / Report Validator | Builds the report (Markdown, JSON); the validator checks counts, paths and claims and forces a rebuild (max 2) |
+| Report agent / Report Validator | Builds the report; the validator checks counts, paths and claims and forces a rebuild (max 2). Rendered as JSON, Markdown, HTML and PDF with all spec §7 sections (`services/report_agent/render.py`) |
 | PR Gate | Deterministic policy (`services/pr_gate_agent/policy.py`), posts check run + annotations + review with a write-scoped GitHub token |
 | Memory | Cosmos DB: scan runs, findings (new / existing / fixed / suppressed), reviewer feedback, LangGraph checkpoints |
 
@@ -89,12 +89,19 @@ then `.\.venv\Scripts\python.exe infra\phase9_check.py`.
 
 ## Deploy to Azure
 
-1. Create the resources in the portal: [infra/phase12_azure_setup.md](infra/phase12_azure_setup.md)
-   (registry, Container Apps environment, managed identity, storage, Key Vault, roles).
-2. `.\infra\phase12_deploy.ps1` — builds the 9 images in ACR (tagged with the git commit) and creates or
-   updates the 9 Container Apps (only the orchestrator public; secrets as Key Vault references).
-3. `.\.venv\Scripts\python.exe infra\phase12_check.py --url https://orchestrator.<domain> --repo https://github.com/<you>/<repo>`
-4. Set the GitHub App webhook URL to `https://orchestrator.<domain>/webhooks/github`.
+Scripted end to end after `az login` (works with only *Contributor* on a shared resource group: no role
+assignments; Key Vault access policies, registry admin password and service keys kept in Key Vault):
+
+1. `.\infra\phase12_resources.ps1` — identity, registry, storage (reports container + `work` share),
+   Key Vault, Log Analytics + Application Insights, Container Apps environment (+ `work`/`work-ro`
+   storages), Cosmos data role. Names carry a suffix (`-Suffix gowdhami`); prints the `.env` lines.
+2. `.\.venv\Scripts\python.exe infra\phase12_secrets.py` — fills Key Vault (values never printed) and writes
+   `ORCHESTRATOR_API_TOKEN` to `.env`.
+3. `.\infra\phase12_deploy.ps1` — builds the 9 images (local Docker, or `-Build acr` for ACR Tasks), tags
+   them with the commit, creates or updates the 9 apps named `gw-*` (only `gw-orchestrator` public;
+   secrets as Key Vault references).
+4. `.\.venv\Scripts\python.exe infra\phase12_check.py --url https://gw-orchestrator.<domain> --repo https://github.com/<you>/<repo>`
+5. Set the GitHub App webhook URL to `https://gw-orchestrator.<domain>/webhooks/github`.
 5. Monitoring: [infra/phase13_azure_setup.md](infra/phase13_azure_setup.md) (Application Insights,
    workbook `infra/phase13_workbook.json`, budget alert).
 
@@ -106,11 +113,28 @@ All routes except `/health` and `/webhooks/github` need `Authorization: Bearer <
 |---|---|---|
 | POST | `/scans` `{"repo_url", "ref"}` | Full scan of a repository you own |
 | GET | `/scans/{id}` | Status, decision, hops (A2A trace), errors |
-| GET | `/scans/{id}/report?format=json\|md` | Validated report |
+| GET | `/scans/{id}/report?format=json\|md\|html\|pdf` | Validated report (spec §7 sections) |
+| GET | `/memory/similar?q=…&repo=…` | Semantic memory: past confirmed findings like this one |
+| POST | `/scans/upload` (multipart `.zip`) | Scan uploaded source code (`UPLOAD_ENABLED`) |
+| GET | `/ui` | Web page |
 | POST | `/scans/{id}/override` `{"approve", "reason"}` | Reviewer decision on a blocked PR |
 | POST | `/github/{owner}/{repo}/pulls/{n}/scan` | Scan a PR manually |
 | POST | `/webhooks/github` | GitHub App webhook (HMAC verified) |
 | POST/GET | `/repos/{owner}/{name}/feedback`, `/runs` | False positives, run history |
+
+
+## Web UI
+
+Open `http://127.0.0.1:8000/ui` (or `https://orchestrator.<domain>/ui` once deployed). One page:
+
+1. **Choose a target**: upload a `.zip` of source code (`UPLOAD_ENABLED=true`), a GitHub repository URL, or a pull request.
+2. **Watch the pipeline**: fetch code → static analysers → AI scanner → validate findings → build report → check report → gate decision → post to GitHub (PRs).
+3. **See the verdict**: ❌ BLOCKED, ⚠️ APPROVED with warnings, ✅ APPROVED, or ❌ BLOCKED (fail closed), with the reasons; findings by severity
+   with evidence, explanation and fix; download the report as Markdown or JSON; override a blocked PR (reason + user + time stored).
+
+For full scans and uploads there is no PR, so the page shows what the same deterministic gate policy would decide (`gate_preview`).
+Uploads are untrusted: size and entry limits, no `..`/absolute paths/symlinks, wrapping folder stripped, nothing is executed
+(`common/uploads.py`, `tests/test_uploads.py`). Identity: "Name (dev)" sends `X-User`; "API key" sends `Authorization: Bearer`.
 
 ## Configuration reference
 
@@ -132,6 +156,10 @@ Read by `common/config.py` (env vars > `.env` > `infra/phase1-outputs.env`). Mai
 | `REPORT_VALIDATOR_BACKEND`, `FOUNDRY_PROJECT_ENDPOINT` | `local` or `foundry` (hosted agent) |
 | `MAX_FILES`, `MAX_LLM_FILES`, `MAX_TOKENS_PER_FILE`, `MAX_TOKENS_PER_SCAN`, `MAX_TOOL_CALLS_PER_FILE`, `MAX_REPORT_RETRIES`, `SCAN_TIMEOUT_SECONDS`, `RUN_TIMEOUT_SECONDS` | Limits; exceeding any fails closed |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Telemetry export (off when empty) |
+| `SEMANTIC_MEMORY`, `SEMANTIC_MEMORY_INDEX` | `off` / `memory` / `search` (AI Search index `finding-memory`) |
+| `LLM_DENY_GLOBS` | Extra model deny-list patterns (defaults: keys, `.env`, credentials, customer data files) |
+| `UPLOAD_ENABLED`, `MAX_UPLOAD_BYTES` | `.zip` uploads in the web UI |
+| `BLOB_ACCOUNT_KEY` | Report storage key, only where the identity cannot get a Blob data role |
 
 ## Evaluation
 

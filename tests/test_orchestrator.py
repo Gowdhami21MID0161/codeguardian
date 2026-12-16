@@ -186,12 +186,12 @@ def test_analyser_failure_fails_closed(tmp_path):
 class Reviewer:
     """Fake LLM reviewer: one real finding per file; can fail for one file."""
 
-    def __init__(self, fail_on=None):
-        self.fail_on, self.seen = fail_on, []
+    def __init__(self, fail_on=None, fail_times=99):
+        self.fail_on, self.fail_times, self.seen = fail_on, fail_times, []
 
     async def review(self, path, prompt):
         self.seen.append(path)
-        if path == self.fail_on:
+        if path == self.fail_on and self.seen.count(path) <= self.fail_times:
             raise TimeoutError("model timeout")
         line = next(
             ln for ln in prompt.splitlines() if ln[:3].strip(": ").isdigit() and ln.split(": ", 1)[-1].strip()
@@ -217,6 +217,14 @@ def test_one_failed_branch_fails_the_scan(tmp_path):
     with make_client(tmp_path, reviewer=Reviewer(fail_on="app/db/users.py")) as c:
         s = wait(c, start(c))
         assert s["status"] == "failed" and any("model timeout" in e for e in s["errors"])
+
+
+def test_one_slow_model_call_is_retried_once(tmp_path):
+    rv = Reviewer(fail_on="app/db/users.py", fail_times=1)
+    with make_client(tmp_path, reviewer=rv) as c:
+        s = wait(c, start(c))
+        assert s["status"] == "approved" and not s["errors"]
+        assert rv.seen.count("app/db/users.py") == 2  # one retry, then the review counted
 
 
 def test_time_budget_fails_closed(tmp_path):

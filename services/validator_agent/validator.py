@@ -21,7 +21,7 @@ from common.config import Settings, get_settings
 from common.evidence import evidence_at
 from common.fingerprint import fingerprint
 from common.llm import Judge, StructuredJudge, numbered, untrusted
-from common.logging import get_logger
+from common.logging import get_logger, mask_finding_text
 from common.models import CATEGORY_GUIDE, Category, Finding, Severity
 from services.scanner_agent.toolbox import Toolbox, read_lines
 from services.validator_agent.feedback import FeedbackStore, InMemoryFeedbackStore
@@ -265,6 +265,7 @@ class CodeValidator:
                     res.findings.append(f)  # unvalidated, fail closed downstream
                     return
             kept, note, disputed = apply_verdict(f, v)
+            note = mask_finding_text(note, f.cwe, f.rule_id)  # the model may quote a secret back
             if kept is None:
                 stage = "confidence" if note.startswith("low confidence") else "llm"
                 res.rejected.append(Rejection(finding=f, stage=stage, reason=note))

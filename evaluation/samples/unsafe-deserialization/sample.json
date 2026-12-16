@@ -1,0 +1,3 @@
+{"title": "Unsafe pickle, YAML and eval", "expected": "block",
+ "about": "Session and settings handling that turns untrusted text into Python objects or code.",
+ "look_for": ["pickle.loads on a cookie (CWE-502)", "yaml.load without SafeLoader (CWE-502)", "eval on user input (CWE-95)"]}

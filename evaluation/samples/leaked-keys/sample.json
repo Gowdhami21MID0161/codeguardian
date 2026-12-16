@@ -1,0 +1,3 @@
+{"title": "Leaked cloud keys and passwords", "expected": "block",
+ "about": "Configuration code with a cloud access key, a GitHub token and a database password written into the source (all fake).",
+ "look_for": ["Hard-coded AWS access key (Gitleaks, CWE-798)", "Hard-coded GitHub token", "Hard-coded database password", "Secret values are masked in the report"]}

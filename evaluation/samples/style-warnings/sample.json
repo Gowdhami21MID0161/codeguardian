@@ -1,0 +1,3 @@
+{"title": "Working code with small style issues", "expected": "approve_with_warnings",
+ "about": "Correct code that only has unused imports and a leftover variable: nothing risky, so it may merge with warnings.",
+ "look_for": ["Unused imports (Ruff F401)", "Unused local variable (Ruff F841)", "No blocking findings"]}

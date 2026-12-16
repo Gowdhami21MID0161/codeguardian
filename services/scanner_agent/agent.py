@@ -24,6 +24,7 @@ from typing import Protocol
 from pydantic import BaseModel, Field, ValidationError
 
 from common.config import Settings, get_settings
+from common.denylist import llm_denied, withheld
 from common.evidence import anchor
 from common.logging import get_logger, mask_secrets, scan_context
 from common.models import Category, Finding
@@ -52,6 +53,7 @@ class ReviewStats(BaseModel):
     accepted: int = 0
     rejected: list[str] = Field(default_factory=list)
     error: str | None = None
+    retries: int = 0
 
 
 class ScanResult(BaseModel):
@@ -115,6 +117,8 @@ class LangChainReviewer:
         @tool
         async def read_code(path: str, start: int = 1, end: int = 80) -> str:
             """Read lines of another file in the repository under review (untrusted data)."""
+            if llm_denied(path):
+                return withheld(path)
             r = await toolbox.read_file(repo, path, start, min(end, start + 120))
             return f'<untrusted_file path="{path}">\n{wrap_untrusted(r["content"])}\n</untrusted_file>'
 
@@ -122,7 +126,11 @@ class LangChainReviewer:
         async def search_code(query: str) -> str:
             """Find where a literal string (function name, variable) appears in the repository."""
             r = await toolbox.search_code(repo, query)
-            hits = "\n".join(f"{m['path']}:{m['line']}: {m['text']}" for m in r["matches"][:20])
+            hits = "\n".join(
+                f"{m['path']}:{m['line']}: {m['text']}"
+                for m in r["matches"][:40]
+                if not llm_denied(m["path"])
+            )
             return f"<untrusted_search>\n{wrap_untrusted(hits) or '(no matches)'}\n</untrusted_search>"
 
         self.agent = create_agent(
@@ -153,6 +161,20 @@ class LangChainReviewer:
         if review is None:
             raise RuntimeError("model returned no structured FileReview (call limit reached?)")
         return review, usage
+
+
+_TRANSIENT = {
+    "TimeoutError",
+    "RateLimitError",
+    "APITimeoutError",
+    "APIConnectionError",
+    "InternalServerError",
+}
+
+
+def _transient(e: BaseException) -> bool:
+    """Errors worth one retry: model latency or throttling, not bad output or a refused call."""
+    return type(e).__name__ in _TRANSIENT
 
 
 def _azure_chat(s: Settings):
@@ -221,7 +243,9 @@ class ScannerAgent:
         log.info("static analysis", extra={"findings": len(static_findings)})
 
         code_files = [
-            p for p in inventory["files"] if p.endswith(CODE_EXTS) and (scope is None or p in scope)
+            p
+            for p in inventory["files"]
+            if p.endswith(CODE_EXTS) and (scope is None or p in scope) and not llm_denied(p)
         ]
         contents = {p: "\n".join(await self._lines(repo, p)) for p in code_files}
         ranked = [r for r in rank_files(contents, static_findings) if r.score > 0][: self.s.max_llm_files]
@@ -245,6 +269,8 @@ class ScannerAgent:
         out = FileReviews()
 
         async def review_file(path: str) -> list[Finding]:
+            if llm_denied(path):  # never put secrets / customer data into a prompt
+                return []
             r = by_path.get(path)
             st = ReviewStats(path=path, score=r.score if r else 0, reasons=r.reasons if r else [])
             out.stats.append(st)
@@ -260,8 +286,16 @@ class ScannerAgent:
                 for lo, hi in _windows(lines, self.s.max_tokens_per_file)[:MAX_WINDOWS_PER_FILE]:
                     prompt = _prompt(path, lines, lo, hi, own_static)
                     try:
-                        review, usage = await reviewer.review(path, prompt)
-                    except Exception as e:  # one file failing must be visible, not silent
+                        try:
+                            review, usage = await reviewer.review(path, prompt)
+                        except Exception as e:
+                            if not _transient(e):
+                                raise
+                            # one retry for a slow or throttled model call; the scan deadline still applies
+                            log.warning("llm review retried", extra={"path": path, "error": type(e).__name__})
+                            st.retries += 1
+                            review, usage = await reviewer.review(path, prompt)
+                    except Exception as e:  # one file failing must be visible, not silent (-> fail closed)
                         st.error = f"{type(e).__name__}: {e}"[:300]
                         out.errors.append(f"{path}: {st.error}")
                         break

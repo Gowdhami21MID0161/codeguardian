@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from common.evidence import evidence_at
 from common.llm import Judge, StructuredJudge, numbered, untrusted
-from common.logging import get_logger
+from common.logging import get_logger, mask_finding_text, mask_secrets
 from common.models import Category, Finding, Severity
 from services.validator_agent.validator import ValidationResult
 
@@ -128,14 +128,18 @@ class ReportGenerator:
         history=None,
     ) -> Report:
         findings = [f.model_copy() for f in validation.findings]
-        notes = dict(validation.notes)
+        by_id = {f.id: f for f in findings}
+        notes = {
+            k: mask_finding_text(v, by_id[k].cwe, by_id[k].rule_id) if k in by_id else mask_secrets(v)
+            for k, v in validation.notes.items()
+        }
         rejected = [
             AppendixItem(
                 id=r.finding.id,
                 title=r.finding.title,
                 file_path=r.finding.file_path,
                 start_line=r.finding.start_line,
-                reason=r.reason,
+                reason=mask_finding_text(r.reason, r.finding.cwe, r.finding.rule_id),
             )
             for r in validation.rejected
         ]
@@ -163,6 +167,13 @@ class ReportGenerator:
                         reason=f"report validator: {d.message}",
                     )
                 )
+            elif d.kind == "unmasked_secret":
+                # mask every text field (evidence_at() accepts masked evidence, so the finding stays anchored)
+                fields = ("title", "evidence", "explanation", "suggested_fix")
+                findings[findings.index(f)] = f.model_copy(
+                    update={k: mask_secrets(getattr(f, k)) for k in fields}
+                )
+                notes[f.id] = (notes.get(f.id, "") + " | secret masked after report review").strip(" |")
             elif d.kind in ("explanation_mismatch", "fix_inappropriate") and lines_of is not None:
                 rewritten = await self._rewrite(f, d.message, lines_of)
                 if rewritten:
@@ -242,7 +253,14 @@ def _badge(r: Report, fid: str) -> str:
     return f" `{st.upper()}`" if st else ""
 
 
-def render_markdown(r: Report) -> str:
+def render_markdown(r: Report, ctx=None) -> str:
+    """Markdown report with all spec section-7 sections (services.report_agent.render)."""
+    from services.report_agent.render import build_document, to_markdown
+
+    return to_markdown(build_document(r, ctx))
+
+
+def render_markdown_short(r: Report) -> str:
     s = r.summary
     out = [
         f"# CodeGuardian AI report: {r.repo}",

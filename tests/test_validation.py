@@ -284,6 +284,18 @@ def test_loop_recovers_from_corrupted_draft_without_losing_findings(tb, settings
     assert {f.id for f in out.report.findings} == {f.id for f in v.findings}  # the real finding survived
 
 
+def test_loop_masks_a_secret_the_report_validator_flags(tb, settings, lines_of):
+    """Regression (live scan): unmasked_secret could not be repaired by a rebuild, so it always failed closed."""
+    _, v = _report(tb, settings)
+    token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"  # gitleaks:allow (fake test value)
+    v.findings[0] = v.findings[0].model_copy(update={"explanation": f"leaks {token} here"})
+    out = asyncio.run(build_validated_report("scan-1", v, ReportGenerator(use_llm=False),
+                                             ReportValidator(settings, use_llm=False), lines_of))  # fmt: skip
+    assert out.approved and out.report.attempt == 2
+    assert any(d.kind == "unmasked_secret" for d in out.verdicts[0].defects)
+    assert token not in out.report.model_dump_json() and len(out.report.findings) == len(v.findings)
+
+
 def test_loop_rewrites_flagged_finding(tb, settings, lines_of):
     from services.report_agent.report import Rewrite
 
@@ -383,3 +395,13 @@ def test_validator_prompt_defines_real_for_every_category():
     from services.validator_agent.validator import SYSTEM
 
     assert "EVERY category" in SYSTEM and "code_smell: maintainability only" in SYSTEM
+
+
+def test_notes_never_repeat_a_secret_value():
+    """Regression (demo 'leaked-keys'): the validator's note quoted the password back into the report."""
+    from common.logging import mask_finding_text
+
+    note = "Line 3 defines a hardcoded SMTP password string 'MailPass!2024-prod' used for login"
+    out = mask_finding_text(note, "CWE-259", "bandit:B105")
+    assert "MailPass!2024-prod" not in out and "'Mai****'" in out
+    assert mask_finding_text("uses 'SELECT 1' safely", "CWE-89", "semgrep:x") == "uses 'SELECT 1' safely"

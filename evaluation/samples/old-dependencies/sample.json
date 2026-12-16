@@ -1,0 +1,3 @@
+{"title": "Outdated libraries with known CVEs", "expected": "block",
+ "about": "Clean-looking code, but requirements.txt pins old library versions with published vulnerabilities.",
+ "look_for": ["pip-audit: PyYAML 5.3.1 (CVE-2020-14343, code execution)", "pip-audit: Jinja2, requests, urllib3 advisories", "Upgrade to the fixed versions listed in each finding"]}

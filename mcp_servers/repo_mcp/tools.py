@@ -140,6 +140,13 @@ class RepoTools:
         """Dev-only: copy a folder under REPO_LOCAL_SOURCE_ROOT (e.g. the seeded repo)."""
         if urlparse(url).scheme in ("http", "https"):
             return None
+        if self.s.upload_enabled:
+            up_root = Path(self.s.upload_root).resolve()
+            src = Path(url).resolve()
+            if src.is_relative_to(up_root):
+                if not src.is_dir() or src == up_root:
+                    raise PathOutsideWorkspace("unknown upload")
+                return src
         if not self.s.repo_allow_local:
             raise ValueError("only https:// URLs are allowed (set REPO_ALLOW_LOCAL=true for local dev)")
         src_root = Path(self.s.repo_local_source_root).resolve()

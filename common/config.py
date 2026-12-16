@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     azure_client_secret: SecretStr | None = None
     cosmos_db: str = "codeguardian"
     blob_account_url: str | None = None
+    blob_account_key: SecretStr | None = None  # when the identity cannot be given a Blob data role
     report_container: str = "reports"
     keyvault_url: str | None = None
 
@@ -85,6 +86,18 @@ class Settings(BaseSettings):
     repo_allowed_hosts: str = "github.com"  # comma-separated hosts clone_repo may fetch from
     repo_allow_local: bool = False  # dev only: allow copying a local folder into the workspace
     repo_local_source_root: str = str(ROOT / "evaluation")
+    # Web UI uploads (.zip of source code). Extracted with size/count limits, never executed.
+    upload_enabled: bool = False
+    # Semantic memory (spec 4.5): confirmed findings in a separate AI Search index. off | memory | search
+    semantic_memory: str = "memory"
+    semantic_memory_index: str = "finding-memory"
+    # Extra model deny-list globs (comma-separated) on top of common.denylist.DEFAULT_DENY
+    llm_deny_globs: str = ""
+    upload_root: str = str(ROOT / ".work" / "uploads")
+    samples_root: str = str(ROOT / "evaluation" / "samples")  # demo projects for the UI (dev only)
+    max_upload_bytes: int = 20_000_000  # compressed .zip
+    max_upload_unpacked_bytes: int = 100_000_000
+    max_upload_entries: int = 3000
     max_file_bytes: int = 1_000_000
     tool_timeout_seconds: int = 300
     # Analysers live in their own environment (semgrep pins mcp<2, which clashes with ours).
@@ -108,7 +121,7 @@ class Settings(BaseSettings):
     foundry_agent_id: str | None = None
 
     # Safety and cost limits: exceeding any of them fails closed
-    max_files: int = 200
+    max_files: int = 2000  # files in the checkout (a typical service repo is a few hundred)
     max_tokens_per_file: int = 8000
     max_tokens_per_scan: int = (
         400_000  # LLM input+output tokens of the scanner; above it the scan fails closed

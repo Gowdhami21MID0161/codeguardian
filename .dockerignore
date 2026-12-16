@@ -16,3 +16,4 @@ infra/phase1.suffix
 evaluation/
 tests/
 *.docx
+*.pem

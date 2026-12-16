@@ -2,8 +2,13 @@
 
     POST /scans                      start a scan (202 + scan id); the graph runs in the background
     GET  /scans/{scan_id}            progress / result, read from the checkpointed graph state
-    GET  /scans/{scan_id}/report     the approved report (?format=md for Markdown)
+    GET  /scans/{scan_id}/report     the approved report (?format=json|md|html|pdf)
+    GET  /memory/similar             semantic memory: past confirmed findings similar to a text
     POST /scans/{scan_id}/override   reviewer decision for a blocked PR (resumes the human_review interrupt)
+    POST /scans/upload               upload a .zip of source code and scan it (UPLOAD_ENABLED)
+    GET  /ui                         web app: dashboard, new scan (zip / repo / PR / samples), result, report
+    GET  /samples, POST /scans/sample/{name}, GET /samples/{name}.zip    demo projects (UPLOAD_ENABLED)
+    GET  /scans/{scan_id}/report/link   short-lived signed URL, so a browser can open / download natively
     /repos/{owner}/{name}/...        feedback + run history (memory.api)
     GET  /health
 
@@ -13,16 +18,23 @@ No `from __future__ import annotations`: FastAPI must resolve the Annotated depe
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
+import io
+import json
 import re
+import secrets
+import shutil
 import time
 import uuid
+import zipfile
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from pathlib import Path as FsPath
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
-from fastapi.responses import PlainTextResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Path, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from langgraph.types import Command
 from pydantic import BaseModel, Field, field_validator
 
@@ -30,21 +42,37 @@ from common.config import Settings, get_settings
 from common.logging import get_logger, scan_context
 from common.telemetry import record_scan
 from common.telemetry import setup as setup_telemetry
+from common.uploads import SKIP_PARTS, UploadRejected, extract_zip
 from memory.api import build_router, current_user
 from memory.checkpointer import DocCheckpointSaver
+from memory.semantic import make_semantic
 from memory.store import MemoryStore
 from memory.tables import open_tables
-from services.orchestrator.graph import Deps, build_graph, initial_state
+from services.orchestrator.graph import Deps, build_graph, initial_state, report_context
 from services.orchestrator.sinks import make_sink
 from services.orchestrator.webhook import build_webhook_router
 from services.pr_gate_agent.github import direct_github, open_github
-from services.report_agent.report import Report, render_markdown
+from services.pr_gate_agent.policy import decide
+from services.report_agent.render import render
+from services.report_agent.report import Report
 from services.scanner_agent.toolbox import open_toolbox
 
 log = get_logger("orchestrator.api")
 SCAN_ID = r"^scan-[0-9a-f]{12}$"
 GITHUB_URL = re.compile(r"^https://github\.com/([A-Za-z0-9-]{1,39})/([A-Za-z0-9_.-]{1,100}?)(\.git)?/?$")
 LOCAL_URL = re.compile(r"^local:([A-Za-z0-9_-]{1,64})$")
+UPLOAD_URL = re.compile(r"^upload:(up-[0-9a-f]{12})$")
+STATIC = FsPath(__file__).parent / "static"
+SAMPLE_NAME = r"^[a-z0-9-]{1,40}$"
+SEEDED_SAMPLE = {
+    "title": "Seeded demo app (32 known defects)",
+    "expected": "block",
+    "about": "The project's evaluation repo: a small app seeded with 32 known defects (ground truth in "
+    "evaluation/ground_truth.csv) across vulnerabilities, bugs, errors and code smells.",
+    "look_for": ["SQL injection, command injection, path traversal", "Hard-coded secrets and weak crypto",
+                 "Vulnerable dependency (PyYAML)", "Bugs and code smells (minor findings)"],
+}  # fmt: skip
+LINK_TTL = 600  # seconds a signed report link stays valid
 REL_PATH = re.compile(r"^(?!/)(?!.*(^|/)\.\.(/|$))[A-Za-z0-9_./-]{1,300}$")
 
 
@@ -91,6 +119,11 @@ class Orchestrator:
                     status.HTTP_403_FORBIDDEN, f"owner {owner!r} is not on REPO_ALLOWED_OWNERS"
                 )
             return f"{owner}/{name}", f"https://github.com/{owner}/{name}.git"
+        if (m := UPLOAD_URL.match(repo_url)) and self.s.upload_enabled:
+            folder = (FsPath(self.s.upload_root) / m.group(1)).resolve()
+            if not folder.is_dir():
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown upload")
+            return f"upload/{m.group(1)}", str(folder)
         if (m := LOCAL_URL.match(repo_url)) and self.s.repo_allow_local:
             return f"local/{m.group(1)}", str((FsPath(self.s.repo_local_source_root) / m.group(1)).resolve())
         raise HTTPException(
@@ -196,8 +229,15 @@ class Orchestrator:
             run_state = v.get("status") or ("failed" if task and task.done() else "unknown")
             if task is not None and task.done() and v.get("status") in (None, "running"):
                 run_state = "failed"  # crashed outside the graph; stored as failed by _record_crash
+            elif task is None and v.get("status") in (None, "running") and v.get("deadline"):
+                # No task in this process: the orchestrator that ran it restarted (deploy, crash). Once the
+                # scan's time budget is over it can never finish -> report it failed (fail closed).
+                if time.time() > float(v["deadline"]) + 60:
+                    run_state = "failed"
+                    v = {**v, "errors": [*(v.get("errors") or []), "interrupted: the orchestrator restarted"]}
         draft = v.get("report_draft") or {}
         return {
+            "gate_preview": _gate_preview(v, run_state),
             "scan_id": scan_id,
             "repo": v.get("repo"),
             "mode": v.get("mode"),
@@ -214,9 +254,13 @@ class Orchestrator:
             "github": v.get("github"),
             "github_result": v.get("github_result"),
             "neighbours": v.get("neighbours") or [],
+            "pipeline": _pipeline(v),
         }
 
     async def report(self, scan_id: str) -> Report:
+        return (await self.report_with_state(scan_id))[0]
+
+    async def report_with_state(self, scan_id: str) -> tuple[Report, dict]:
         v = (await self.graph.aget_state(self.config(scan_id))).values
         if not v:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown scan")
@@ -224,7 +268,7 @@ class Orchestrator:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, f"no approved report (status {v.get('report_status')})"
             )
-        return Report.model_validate(v["report_draft"])
+        return Report.model_validate(v["report_draft"]), dict(v)
 
     async def override(self, scan_id: str, body: OverrideRequest, user: str) -> dict:
         snap = await self.graph.aget_state(self.config(scan_id))
@@ -253,6 +297,11 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
             open_github(settings, read_only=True) as gh,
         ):
             deps = (make_deps or _default_deps)(settings, tb, store)
+            if deps.semantic is None and settings.semantic_memory != "off":
+                try:
+                    deps.semantic = await asyncio.to_thread(make_semantic, settings)
+                except Exception as e:  # advisory feature: the gate works without it
+                    log.warning("semantic memory disabled", extra={"error": str(e)[:200]})
             if deps.github is None:
                 deps.github = gh  # read-only: PR files; check runs and reviews go through the PR Gate
             app.state.orch = Orchestrator(settings, deps, DocCheckpointSaver(tables["checkpoints"]))
@@ -289,18 +338,177 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
             "requested_by": user,
         }
 
+    @app.post("/scans/upload", status_code=status.HTTP_202_ACCEPTED)
+    async def upload_scan(o: Orch, user: User, file: Annotated[UploadFile, File()]) -> dict:
+        """Upload a .zip of source code; it is extracted with limits (never executed) and fully scanned."""
+        if not settings.upload_enabled:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "uploads are disabled (UPLOAD_ENABLED)")
+        data = await file.read(settings.max_upload_bytes + 1)
+        try:
+            upload_id, files = await asyncio.to_thread(extract_zip, data, settings)
+        except UploadRejected as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+        scan_id = await o.start(ScanRequest(repo_url=f"upload:{upload_id}"))
+        return {"scan_id": scan_id, "upload_id": upload_id, "files": files, "requested_by": user}
+
+    @app.get("/ui", include_in_schema=False)
+    async def ui() -> FileResponse:
+        return FileResponse(
+            STATIC / "index.html", media_type="text/html", headers={"Cache-Control": "no-store"}
+        )
+
+    @app.get("/", include_in_schema=False)
+    async def root() -> RedirectResponse:
+        return RedirectResponse("/ui")
+
+    # ---- demo samples (dev / demo only: same switch as uploads) ------------------------------------
+    def sample_dir(name: str) -> FsPath:
+        if not settings.upload_enabled:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "samples are disabled (UPLOAD_ENABLED)")
+        if name == "seeded-app":
+            d = FsPath(settings.samples_root).parent / "seeded_repo"
+        else:
+            d = FsPath(settings.samples_root) / name
+        if not d.is_dir() or (name != "seeded-app" and not (d / "sample.json").is_file()):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown sample")
+        return d
+
+    def sample_files(d: FsPath) -> list[FsPath]:
+        return [f for f in sorted(d.rglob("*")) if f.is_file() and f.name != "sample.json"
+                and not set(f.relative_to(d).parts) & SKIP_PARTS]  # fmt: skip
+
+    @app.get("/samples")
+    async def list_samples(user: User) -> dict:
+        if not settings.upload_enabled:
+            return {"samples": [], "enabled": False}
+        out = [{"name": "seeded-app", **SEEDED_SAMPLE}]
+        root_dir = FsPath(settings.samples_root)
+        for meta in sorted(root_dir.glob("*/sample.json")) if root_dir.is_dir() else []:
+            with contextlib.suppress(ValueError, OSError):
+                out.append({"name": meta.parent.name, **json.loads(meta.read_text(encoding="utf-8"))})
+        for s in out:
+            with contextlib.suppress(HTTPException):
+                s["files"] = len(sample_files(sample_dir(s["name"])))
+        return {"samples": out, "enabled": True}
+
+    @app.post("/scans/sample/{name}", status_code=status.HTTP_202_ACCEPTED)
+    async def scan_sample(name: Annotated[str, Path(pattern=SAMPLE_NAME)], o: Orch, user: User) -> dict:
+        """Copy a demo project into the upload area and scan it exactly like an uploaded .zip."""
+        src = sample_dir(name)
+        upload_id = f"up-{uuid.uuid4().hex[:12]}"
+        dest = FsPath(settings.upload_root) / upload_id
+
+        def copy() -> int:
+            files = sample_files(src)
+            for f in files:
+                target = dest / f.relative_to(src)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, target)
+            return len(files)
+
+        files = await asyncio.to_thread(copy)
+        scan_id = await o.start(ScanRequest(repo_url=f"upload:{upload_id}"))
+        return {
+            "scan_id": scan_id,
+            "upload_id": upload_id,
+            "files": files,
+            "sample": name,
+            "requested_by": user,
+        }
+
+    @app.get("/samples/{name}.zip", include_in_schema=False)
+    async def sample_zip(name: Annotated[str, Path(pattern=SAMPLE_NAME)]) -> Response:
+        """The sample as a .zip, to try the upload flow (fake demo code only; same switch as uploads)."""
+        src = sample_dir(name)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sample_files(src):
+                z.write(f, f"{name}/{f.relative_to(src).as_posix()}")
+        return Response(buf.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})  # fmt: skip
+
+    # ---- signed report links: a plain URL the browser can open or download (no auth header needed) --
+    link_key = secrets.token_bytes(32)  # per process: links die with the process and after LINK_TTL
+
+    def sign(scan_id: str, fmt: str, exp: int) -> str:
+        return hmac.new(link_key, f"{scan_id}|{fmt}|{exp}".encode(), hashlib.sha256).hexdigest()
+
+    @app.get("/scans/{scan_id}/report/link")
+    async def report_link(
+        scan_id: ScanId, o: Orch, user: User, format: Literal["json", "md", "html", "pdf"] = Query("html")
+    ) -> dict:
+        await o.report_with_state(scan_id)  # 404 / 409 now, not when the link is opened
+        exp = int(time.time()) + LINK_TTL
+        q = f"exp={exp}&sig={sign(scan_id, format, exp)}"
+        return {
+            "view": f"/files/{scan_id}.{format}?{q}",
+            "download": f"/files/{scan_id}.{format}?{q}&download=1",
+        }
+
+    @app.get("/files/{scan_id}.{fmt}", include_in_schema=False, response_model=None)
+    async def report_file(
+        scan_id: ScanId,
+        fmt: Literal["json", "md", "html", "pdf"],
+        o: Orch,
+        exp: int,
+        sig: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")],
+        download: bool = False,
+    ):
+        if exp < time.time() or not hmac.compare_digest(sig, sign(scan_id, fmt, exp)):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "link expired or invalid: open the report again")
+        report, state = await o.report_with_state(scan_id)
+        if fmt == "json":
+            body: str | bytes = report.model_dump_json(indent=2)
+        else:
+            body = await asyncio.to_thread(render, report, fmt, report_context(state, settings, report))
+        media = {"json": "application/json", "md": "text/markdown; charset=utf-8",
+                 "html": "text/html; charset=utf-8", "pdf": "application/pdf"}[fmt]  # fmt: skip
+        disp = "attachment" if download else "inline"
+        return Response(body, media_type=media, headers={
+            "Content-Disposition": f'{disp}; filename="codeguardian-{scan_id}.{fmt}"',
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            # the HTML report is rendered from untrusted repository text (escaped): no scripts, no frames out
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+        })  # fmt: skip
+
     @app.get("/scans/{scan_id}")
     async def get_scan(scan_id: ScanId, o: Orch, user: User) -> dict:
         return await o.snapshot(scan_id)
 
     @app.get("/scans/{scan_id}/report", response_model=None)
-    async def get_report(scan_id: ScanId, o: Orch, user: User, format: Literal["json", "md"] = Query("json")):
-        report = await o.report(scan_id)
-        return (
-            PlainTextResponse(render_markdown(report), media_type="text/markdown")
-            if format == "md"
-            else report
-        )
+    async def get_report(
+        scan_id: ScanId, o: Orch, user: User, format: Literal["json", "md", "html", "pdf"] = Query("json")
+    ):
+        report, state = await o.report_with_state(scan_id)
+        if format == "json":
+            return report
+        body = await asyncio.to_thread(render, report, format, report_context(state, settings, report))
+        if format == "md":
+            return PlainTextResponse(body, media_type="text/markdown")
+        if format == "html":
+            return HTMLResponse(body)
+        return Response(
+            body, media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{scan_id}.pdf"'},
+        )  # fmt: skip
+
+    @app.get("/memory/similar")
+    async def similar_findings(
+        o: Orch,
+        user: User,
+        q: Annotated[str, Query(min_length=3, max_length=2000)],
+        repo: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_./-]{1,200}$")] = None,
+        k: Annotated[int, Query(ge=1, le=20)] = 5,
+    ) -> dict:
+        """Semantic memory: past confirmed findings similar to `q` (advisory; never changes a decision)."""
+        sem = o.deps.semantic
+        if sem is None:
+            return {"results": [], "backend": "off"}
+        try:
+            hits = await asyncio.to_thread(sem.similar, q, k, repo)
+        except Exception as e:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"semantic memory unavailable: {e}"[:200]) from e
+        return {"results": hits, "backend": settings.semantic_memory}
 
     @app.post("/github/{owner}/{repo}/pulls/{number}/scan", status_code=status.HTTP_202_ACCEPTED)
     async def scan_pull_request(
@@ -326,6 +534,40 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
         return await o.override(scan_id, body, user)
 
     return app
+
+
+def _pipeline(v: dict) -> dict:
+    """Numbers per stage for the UI's workflow view (counts only: no code or finding text)."""
+    validation = v.get("validation") or {}
+    usage = v.get("token_usage") or []
+    return {
+        "files": len(v.get("file_inventory") or []),
+        "changed_files": len(v.get("changed_files") or []),
+        "static_findings": len(v.get("static_findings") or []),
+        "ai_files": sum(len(g) for g in v.get("file_groups") or []),
+        "ai_proposed": len(v.get("candidate_findings") or []),
+        "validated": len(validation.get("findings") or []),
+        "rejected": len(validation.get("rejected") or []),
+        "tokens": sum(int(u.get("input", 0)) + int(u.get("output", 0)) for u in usage if isinstance(u, dict)),
+        "started_at": v.get("started_at"),
+        "commit": v.get("commit"),
+    }
+
+
+def _gate_preview(v: dict, run_state: str) -> dict | None:
+    """Full scans have no PR, so the graph makes no gate decision. For the UI, show what the same
+    deterministic policy would decide for this code (a failed scan or report -> BLOCK, fail closed)."""
+    if v.get("mode") == "pr" or run_state not in ("approved", "failed"):
+        return None
+    draft = v.get("report_draft") or {}
+    try:
+        findings = Report.model_validate(draft).findings if draft else None
+    except Exception:
+        findings = None
+    complete = bool(draft.get("scan_complete")) and run_state != "failed"
+    return decide(
+        findings, report_approved=v.get("report_status") == "approved", scan_complete=complete
+    ).model_dump(mode="json")
 
 
 def _warm_up() -> None:

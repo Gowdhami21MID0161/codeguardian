@@ -94,13 +94,28 @@ def handlers(rt: AgentRuntime | None = None) -> dict[str, Handler]:
             summary=pub.summary,
             annotations=pub.annotations,
         )
-        review = await gh.submit_review(
-            pr.owner, pr.repo, pr.number, pub.review_event, pub.review_body, pr.head_sha
-        )
+        event = pub.review_event
+        try:
+            review = await gh.submit_review(pr.owner, pr.repo, pr.number, event, pub.review_body, pr.head_sha)
+        except Exception as e:
+            # GitHub refuses APPROVE / REQUEST_CHANGES on a PR the App opened itself (422). The check run
+            # above already carries the decision (branch protection uses it), so post the same review as
+            # a COMMENT instead of failing the whole publish.
+            if "422" not in str(e):
+                raise
+            event = "COMMENT"
+            action = pub.review_event.replace("_", " ").lower()
+            note = (
+                f"_GitHub does not let this app {action} a pull request it opened; "
+                "the check run carries the decision._\n\n"
+            )
+            review = await gh.submit_review(
+                pr.owner, pr.repo, pr.number, event, note + pub.review_body, pr.head_sha
+            )
         return {
             "check_run_id": check_id,
             "conclusion": pub.conclusion,
-            "review_event": pub.review_event,
+            "review_event": event,
             "review_id": review.get("review_id"),
             "annotations": len(pub.annotations),
         }

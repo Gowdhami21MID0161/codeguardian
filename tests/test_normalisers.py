@@ -154,3 +154,27 @@ def test_every_normalised_finding_is_schema_valid(repo):
     findings, _ = gitleaks.normalise(raw, repo)
     for f in findings:
         Finding.model_validate_json(f.model_dump_json())
+
+
+def test_non_secret_tool_finding_on_a_token_line_is_masked(repo):
+    """Regression (live scan): a Ruff hit on a line holding a token kept the raw value in its evidence,
+    so the report validator rejected every rebuild with unmasked_secret and the scan failed closed."""
+    from common.evidence import evidence_at
+    from common.logging import mask_secrets
+
+    loc = {"location": {"row": 4, "column": 1}, "end_location": {"row": 4, "column": 60}, "url": None}
+    raw = [
+        {
+            **loc,
+            "code": "N816",
+            "name": "mixed-case",
+            "message": "naming",
+            "filename": str(repo / "app" / "db.py"),
+        }
+    ]
+    findings, _ = ruff.normalise(raw, repo)
+    assert len(findings) == 1
+    f = findings[0]
+    assert "ghp_abcdefghij" not in f.evidence and mask_secrets(f.evidence) == f.evidence
+    lines = (repo / "app" / "db.py").read_text(encoding="utf-8").splitlines()
+    assert evidence_at(lines, f.start_line, f.end_line, f.evidence)  # masked evidence still anchors

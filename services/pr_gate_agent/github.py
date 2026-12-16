@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 from collections.abc import AsyncIterator
 from typing import Any, Protocol
 
@@ -52,19 +51,16 @@ class DirectGitHub:
 class McpGitHub:
     """github-mcp over streamable HTTP (the server holds the GitHub credentials, not this process)."""
 
-    def __init__(self, session, timeout: float, read_only: bool):
-        self.session, self.timeout, self.read_only = session, timeout, read_only
+    def __init__(self, url: str, timeout: float, read_only: bool):
+        self.url, self.timeout, self.read_only = url, timeout, read_only
 
     async def _call(self, tool: str, write: bool = False, **args) -> dict:
         if write and self.read_only:
             raise PermissionError(f"{tool}: this component has read-only GitHub access")
-        res = await asyncio.wait_for(self.session.call_tool(tool, args), self.timeout)
-        if getattr(res, "isError", False) or getattr(res, "is_error", False):
-            raise RuntimeError(f"github-mcp.{tool}: {res.content[0].text if res.content else 'error'}")
-        data = getattr(res, "structuredContent", None) or getattr(res, "structured_content", None)
-        if data is None:
-            data = json.loads(res.content[0].text)
-        return data["result"] if isinstance(data, dict) and set(data) == {"result"} else data
+        from common.mcp_client import call_tool
+
+        # writes (check runs, reviews) are never retried after being sent: no duplicates on GitHub
+        return await call_tool(self.url, "github-mcp", tool, args, timeout=self.timeout, idempotent=not write)
 
     async def get_pr(self, owner, repo, number):
         return await self._call("get_pr", owner=owner, repo=repo, number=number)
@@ -94,12 +90,6 @@ def direct_github(settings: Settings, *, read_only: bool) -> DirectGitHub:
 @contextlib.asynccontextmanager
 async def open_github(settings: Settings, *, read_only: bool) -> AsyncIterator[GitHubPort]:
     if settings.use_mcp and settings.github_mcp_url:
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamable_http_client
-
-        async with streamable_http_client(settings.github_mcp_url) as (read, write, *_):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                yield McpGitHub(session, settings.tool_timeout_seconds, read_only)
+        yield McpGitHub(settings.github_mcp_url, settings.tool_timeout_seconds, read_only)
     else:
         yield direct_github(settings, read_only=read_only)

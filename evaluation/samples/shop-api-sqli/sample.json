@@ -1,0 +1,3 @@
+{"title": "Shop API with SQL & command injection", "expected": "block",
+ "about": "A small Flask shop API. User input goes straight into an SQL string and into a shell command.",
+ "look_for": ["SQL injection in app/orders.py (CWE-89)", "OS command injection in app/admin.py (CWE-78)", "Flask debug mode on (CWE-489/94)"]}

@@ -14,6 +14,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from common.config import get_settings
 from services.report_validator_agent.foundry import PROMPT_SHA, FoundryJudge, agent_definition

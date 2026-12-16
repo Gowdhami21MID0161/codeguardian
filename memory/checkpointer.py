@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import zlib
 from collections.abc import AsyncIterator, Iterator, Sequence
 from typing import Any
 
@@ -42,11 +43,14 @@ class DocCheckpointSaver(BaseCheckpointSaver):
 
     # ------------------------------------------------------------------ serde helpers
     def _dump(self, obj: Any) -> dict:
+        # zlib: scan state is mostly repetitive JSON (findings, evidence) and compresses ~10x, which keeps
+        # a real repository's checkpoint (hundreds of analyser findings) under the 2 MB Cosmos item limit.
         kind, data = self.serde.dumps_typed(obj)
-        return {"t": kind, "b": base64.b64encode(data).decode()}
+        return {"t": kind, "z": 1, "b": base64.b64encode(zlib.compress(data, 6)).decode()}
 
     def _load(self, d: dict) -> Any:
-        return self.serde.loads_typed((d["t"], base64.b64decode(d["b"])))
+        data = base64.b64decode(d["b"])
+        return self.serde.loads_typed((d["t"], zlib.decompress(data) if d.get("z") else data))
 
     # ------------------------------------------------------------------ sync API
     def get_tuple(self, config: RunnableConfig) -> CheckpointTuple | None:
@@ -126,10 +130,13 @@ class DocCheckpointSaver(BaseCheckpointSaver):
             doc_id = _key("wr", ns, cid, task_id, str(widx))
             if widx >= 0 and self.t.get(thread_id, doc_id) is not None:
                 continue  # regular writes are idempotent; special (negative) ones overwrite
+            dumped = self._dump(value)
+            if len(dumped["b"]) > MAX_DOC_BYTES:
+                raise ValueError(f"write {channel!r} for {thread_id} exceeds the Cosmos item limit")
             self.t.upsert({
                 "id": doc_id, "type": "writes", "thread_id": thread_id, "checkpoint_ns": ns,
                 "checkpoint_id": cid, "task_id": task_id, "task_path": task_path, "idx": widx,
-                "channel": channel, "value": self._dump(value),
+                "channel": channel, "value": dumped,
             })  # fmt: skip
 
     def delete_thread(self, thread_id: str) -> None:

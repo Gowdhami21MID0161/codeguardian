@@ -149,8 +149,12 @@ def make_finding(
             mask_secret(mask_secret(t, secret)) if secret else mask_secret(t)
             for t in (evidence, title, explanation)
         )
-    title, explanation = mask_secrets(title), mask_secrets(explanation)
-    hint = fix or FIX_HINTS.get(cwe or 0) or (f"See rule documentation: {reference}" if reference else "")
+    # Any tool's evidence can hold a credential (a Ruff/Bandit hit on a line with a token): mask every field
+    # of every finding; evidence_at() compares against the file masked the same way.
+    evidence, title, explanation = mask_secrets(evidence), mask_secrets(title), mask_secrets(explanation)
+    hint = mask_secrets(
+        fix or FIX_HINTS.get(cwe or 0) or (f"See rule documentation: {reference}" if reference else "")
+    )
     return Finding(
         id=finding_id(tool, rule_id, rel_path, start),
         category=category,

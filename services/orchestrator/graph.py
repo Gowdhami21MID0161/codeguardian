@@ -36,8 +36,9 @@ from common.models import Finding
 from memory.store import MemoryStore, RunRecord
 from memory.tracking import History, track
 from services.agents import AgentError, Agents, LocalAgents, recording_hops
-from services.pr_gate_agent.policy import Decision, GateResult, fail_closed
-from services.report_agent.report import Report, ReportGenerator, render_markdown
+from services.pr_gate_agent.policy import Decision, GateResult, decide, fail_closed
+from services.report_agent.render import ReportContext, context_from_state, render_all
+from services.report_agent.report import Report, ReportGenerator
 from services.report_validator_agent.validator import ReportValidator, ReportVerdict
 from services.runtime import AgentRuntime
 from services.scanner_agent.agent import FileReviewer, _merge
@@ -45,6 +46,18 @@ from services.scanner_agent.toolbox import Toolbox
 from services.validator_agent.validator import ValidationResult
 
 log = get_logger("orchestrator")
+
+
+def report_context(state: dict, settings: Settings, report: Report | None = None) -> ReportContext:
+    """Run facts for the report. Full scans have no PR decision: show what the same policy would decide."""
+    ctx = context_from_state(state, settings)
+    if ctx.decision is None and report is not None:
+        ctx.decision = decide(
+            report.findings, report_approved=state.get("report_status") == "approved",
+            scan_complete=report.scan_complete,
+        ).model_dump(mode="json")  # fmt: skip
+        ctx.decision["preview"] = True
+    return ctx
 
 
 class ScanState(TypedDict, total=False):
@@ -82,6 +95,7 @@ class ScanState(TypedDict, total=False):
     hops: Annotated[list[dict], operator.add]  # agent calls: the scan's trace (one correlation id)
     github: dict | None  # PrRef (owner, repo, number, head_sha, check_run_id) for GitHub PRs
     neighbours: list[str]  # files added to the PR scope because they import a changed module
+    commit: str | None  # commit id of the scanned tree (git clones)
     github_result: dict | None
 
 
@@ -101,6 +115,7 @@ class Deps:
     report_validator: ReportValidator | None = None
     corrupt: Callable[[dict], dict] | None = None
     runtime: AgentRuntime | None = None
+    semantic: Any = None  # memory.semantic.SemanticMemory: confirmed findings for similarity lookup
 
     def __post_init__(self):
         if self.agents is None:
@@ -193,7 +208,7 @@ def build_graph(d: Deps) -> StateGraph:
     @guarded("prepare_repo")
     async def prepare_repo(state: ScanState) -> dict:
         ws = state["scan_id"]
-        await d.toolbox.clone_repo(state["repo_url"], state.get("ref") or "main", ws)
+        cloned = await d.toolbox.clone_repo(state["repo_url"], state.get("ref") or "main", ws)
         listing = await d.toolbox.list_files(ws, "**/*")
         if listing.get("truncated"):
             return {
@@ -207,6 +222,7 @@ def build_graph(d: Deps) -> StateGraph:
             "status": "running",
             "report_status": "pending",
             "retry_count": 0,
+            "commit": (cloned or {}).get("commit") if isinstance(cloned, dict) else None,
         }
         changed = state.get("changed_files")
         if state.get("mode") == "pr" and changed:
@@ -373,12 +389,26 @@ def build_graph(d: Deps) -> StateGraph:
         )
         return {"decision": GateResult.model_validate(out).model_dump(mode="json")}
 
+    async def remember(state: ScanState, report: Report) -> None:
+        """Semantic memory: confirmed findings of an approved report. Best effort, never affects the scan."""
+        if d.semantic is None or not report.findings:
+            return
+        try:
+            n = await asyncio.to_thread(d.semantic.remember, state["repo"], state["scan_id"], report.findings)
+            log.info("semantic memory updated", extra={"scan_id": state["scan_id"], "findings": n})
+        except Exception as e:
+            log.warning("semantic memory not updated", extra={"error": str(e)[:200]})
+
     @guarded("publish")
     async def publish(state: ScanState) -> dict:
         report = Report.model_validate(state["report_draft"])
-        url = await d.sink.write(
-            state["repo"], state["scan_id"], report.model_dump_json(indent=2), render_markdown(report)
-        )
+        ctx = report_context(state, s, report)
+        files = await asyncio.to_thread(render_all, report, ctx)
+        extra = {k: v for k, v in files.items() if k in ("html", "pdf")}
+        if "pdf_error" in files:
+            log.warning("PDF report not rendered", extra={"error": files["pdf_error"]})
+        url = await d.sink.write(state["repo"], state["scan_id"], files["json"], files["md"], extra)
+        await remember(state, report)
         decision = GateResult.model_validate(state["decision"]) if state.get("decision") else None
         if state.get("mode") == "pr":
             status = "blocked" if decision and decision.decision == Decision.BLOCK else "passed"

@@ -28,8 +28,8 @@ needs_tools = pytest.mark.skipif(not os.environ.get("GITLEAKS_BIN"), reason="nee
 
 # ------------------------------------------------------------------ fakes
 class FakeGitHub:
-    def __init__(self, files: list[str], fail_review: bool = False):
-        self.files, self.fail_review = files, fail_review
+    def __init__(self, files: list[str], fail_review: bool = False, own_pr: bool = False):
+        self.files, self.fail_review, self.own_pr = files, fail_review, own_pr
         self.checks: dict[int, dict] = {}
         self.history: list[tuple] = []
         self.reviews: list[dict] = []
@@ -67,6 +67,8 @@ class FakeGitHub:
     async def submit_review(self, owner, repo, number, event, body, commit_id=None):
         if self.fail_review:
             raise RuntimeError("GitHub POST /reviews -> 502")
+        if self.own_pr and event != "COMMENT":  # GitHub: an App cannot approve its own PR
+            raise RuntimeError("GitHub POST /reviews -> 422 Unprocessable Entity")
         self.reviews.append({"event": event, "body": body, "commit_id": commit_id})
         return {"review_id": len(self.reviews), "state": event}
 
@@ -278,6 +280,20 @@ def test_docs_only_pr_approved(tmp_path):
         st = wait(c, post(c, event()).json()["scan_id"])
         assert st["status"] == "passed" and st["decision"]["decision"] == "approve"
         assert gh.checks[1]["conclusion"] == "success" and gh.reviews[-1]["event"] == "APPROVE"
+
+
+@needs_tools
+def test_pr_opened_by_the_app_gets_a_comment_review_and_keeps_the_check(tmp_path):
+    gh = FakeGitHub(["README.md"], own_pr=True)
+    with client(tmp_path, gh) as c:
+        st = wait(c, post(c, event()).json()["scan_id"])
+        assert st["status"] == "passed" and st["decision"]["decision"] == "approve"
+        assert gh.checks[1]["conclusion"] == "success"
+        assert (
+            gh.reviews[-1]["event"] == "COMMENT"
+            and "check run carries the decision" in gh.reviews[-1]["body"]
+        )
+        assert st["github_result"]["review_event"] == "COMMENT"
 
 
 @needs_tools

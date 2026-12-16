@@ -185,25 +185,36 @@ def branch(i: int, c: Case) -> str:
 
 
 def create(push: bool) -> None:
-    if git("status", "--porcelain"):
-        raise SystemExit("commit or stash your changes first (branches are made from a clean main)")
-    start = git("rev-parse", "--abbrev-ref", "HEAD")
-    try:
-        for i, c in enumerate(CASES, 1):
-            name = branch(i, c)
-            git("switch", "-C", name, "main")
-            for rel, text in c.files.items():
-                p = ROOT / BASE_DIR / rel
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(text, encoding="utf-8")
-            git("add", BASE_DIR)
-            git("commit", "-m", f"PR eval {i:02d}: {c.slug} (expected {c.expected}; do not merge)")
-            print(f"{name}: expected {c.expected} ({c.why})")
-        if push:
-            git("push", "-u", "origin", *[branch(i, c) for i, c in enumerate(CASES, 1)])
-            print("pushed; open one PR per branch (base main) and note the numbers in this order")
-    finally:
-        git("switch", start)
+    """One branch per case off main, built in a temporary git worktree: your working tree is never touched
+    (uncommitted work is fine). Existing eval/* branches are recreated."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="cg-prset-") as tmp:
+        wt = Path(tmp) / "wt"
+        git("worktree", "add", "--detach", str(wt), "main")
+        try:
+            run_wt = lambda *a: subprocess.run(  # noqa: E731
+                ["git", *a], cwd=wt, check=True, capture_output=True, text=True
+            ).stdout.strip()
+            for i, c in enumerate(CASES, 1):
+                name = branch(i, c)
+                run_wt("switch", "--detach", "main")
+                run_wt("switch", "-C", name)
+                for rel, text in c.files.items():
+                    f = wt / BASE_DIR / rel
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text(text, encoding="utf-8")
+                run_wt("add", BASE_DIR)
+                run_wt("commit", "-m", f"PR eval {i:02d}: {c.slug} (expected {c.expected}; do not merge)")
+                print(f"{name}: expected {c.expected} ({c.why})")
+            run_wt("switch", "--detach", "main")
+        finally:
+            git("worktree", "remove", "--force", str(wt))
+    if push:
+        git("push", "--force", "-u", "origin", *[branch(i, c) for i, c in enumerate(CASES, 1)])
+        print(
+            "pushed; open one PR per branch (base main): the web UI (New scan -> Pull request) has the links"
+        )
 
 
 def run(base: str, owner: str, repo: str, prs: list[int], token: str | None) -> int:

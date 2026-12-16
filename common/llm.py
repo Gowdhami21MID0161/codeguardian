@@ -39,7 +39,12 @@ class StructuredJudge:
 
 
 def untrusted(path: str, numbered_code: str) -> str:
-    """Wrap repository content in delimiters it cannot close (rule 4: repo content is data)."""
+    """Wrap repository content in delimiters it cannot close (rule 4: repo content is data).
+    Files on the model deny-list (secrets, customer data) are replaced by a placeholder."""
+    from common.denylist import llm_denied, withheld
+
+    if llm_denied(path):
+        numbered_code = withheld(path)
     safe = numbered_code.replace("</untrusted_file", "<\\/untrusted_file")
     return f'<untrusted_file path="{path}">\n{safe}\n</untrusted_file>'
 

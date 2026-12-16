@@ -62,10 +62,11 @@ def main() -> int:
     check(r.status_code == 401, f"unsigned GitHub webhook -> 401 (got {r.status_code})")
 
     print("3) only the orchestrator is reachable from the internet")
-    domain = urlparse(base).hostname.split(".", 1)[1]
+    first, domain = urlparse(base).hostname.split(".", 1)
+    prefix = first.removesuffix("orchestrator")  # e.g. "gw-" in a shared resource group
     for app in ("scanner-agent", "repo-mcp", "analysis-mcp", "github-mcp", "pr-gate-agent"):
         try:
-            code = http.get(f"https://{app}.{domain}/health").status_code
+            code = http.get(f"https://{prefix}{app}.{domain}/health").status_code
             reachable = code == 200
         except httpx.HTTPError:
             reachable = False
@@ -107,6 +108,15 @@ def main() -> int:
                     ".blob.core.windows.net" in str(s.get("report_url") or ""),
                     "report stored in Blob Storage",
                 )
+                h = http.get(f"{base}/scans/{sid}/report?format=html", headers=auth)
+                p = http.get(f"{base}/scans/{sid}/report?format=pdf", headers=auth)
+                check(
+                    h.status_code == 200 and "9. Validation record" in h.text, "HTML report (spec section 7)"
+                )
+                check(p.status_code == 200 and p.content[:5] == b"%PDF-", "PDF report")
+                sim = http.get(f"{base}/memory/similar", params={"q": "SQL injection"}, headers=auth)
+                check(sim.status_code == 200 and sim.json().get("backend") == "search",
+                      f"semantic memory on AI Search ({len(sim.json().get('results', [])) if sim.status_code == 200 else sim.status_code} hits)")  # fmt: skip
 
     print("\nPhase 12 checkpoint " + ("PASSED" if ok else "FAILED"))
     return 0 if ok else 1
