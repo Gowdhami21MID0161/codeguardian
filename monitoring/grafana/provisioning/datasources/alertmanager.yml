@@ -1,0 +1,13 @@
+# Alertmanager (docker-compose.yml): Grafana -> Alerting -> "Alert rules" / "Silences" / "Active notifications"
+# can show the Prometheus alerts (choose the Alertmanager "Alertmanager (Slack)" at the top of those pages).
+apiVersion: 1
+datasources:
+  - name: Alertmanager (Slack)
+    uid: alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    editable: false
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false

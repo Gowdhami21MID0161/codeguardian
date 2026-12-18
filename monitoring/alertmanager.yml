@@ -1,0 +1,31 @@
+# Alertmanager: Prometheus alerts (monitoring/alerts.yml) -> Slack channel of the incoming webhook, and
+# -> Logstash -> Elasticsearch so Kibana lists them too.
+# The webhook URL is never in this file: the container writes $SLACK_WEBHOOK_URL to a private /tmp file.
+route:
+  receiver: slack
+  group_by: [alertname, service]   # one Slack message per alert and container
+  group_wait: 30s       # collect alerts that fire together into one message
+  group_interval: 5m
+  repeat_interval: 4h   # remind every 4 h while an alert keeps firing
+  routes:
+    - receiver: kibana  # every alert is also stored in Elasticsearch (Kibana: kind : "alert")
+      group_wait: 10s
+      continue: true
+    - receiver: slack
+
+receivers:
+  - name: kibana
+    webhook_configs:
+      - url: http://logstash:8080/   # docker network only; fails quietly when ELK is not running
+        send_resolved: true
+  - name: slack
+    slack_configs:
+      - api_url_file: /tmp/slack_webhook_url
+        send_resolved: true   # a second message when the problem is gone
+        title_link: ""      # Alertmanager has no page of its own here
+        title: >-
+          {{ if eq .Status "firing" }}:rotating_light: FIRING{{ else }}:white_check_mark: RESOLVED{{ end }}:
+          {{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})
+        text: >-
+          {{ range .Alerts }}• {{ .Annotations.summary }}{{ if .Labels.service }} [{{ .Labels.service }}]{{ end }}
+          {{ end }}CodeGuardian AI monitoring - Grafana "CodeGuardian AI - monitoring", Kibana "CodeGuardian - alerts".

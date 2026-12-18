@@ -66,12 +66,25 @@ class JsonFormatter(logging.Formatter):
         }
         if (sid := _scan_id.get()) is not None:
             entry["scan_id"] = sid
+        entry.update(_trace_ids())
         for key, value in record.__dict__.items():
             if key not in _STD_ATTRS and not key.startswith("_"):
                 entry[key] = value
         if record.exc_info:
             entry["exc"] = self.formatException(record.exc_info)
         return mask_secrets(json.dumps(entry, default=str))
+
+
+def _trace_ids() -> dict[str, str]:
+    """trace_id / span_id of the current OpenTelemetry span (links a log line to its trace)."""
+    try:
+        from opentelemetry import trace
+    except ImportError:  # pragma: no cover - opentelemetry-api is in requirements.txt
+        return {}
+    ctx = trace.get_current_span().get_span_context()
+    if not ctx.is_valid:
+        return {}
+    return {"trace_id": format(ctx.trace_id, "032x"), "span_id": format(ctx.span_id, "016x")}
 
 
 @contextlib.contextmanager

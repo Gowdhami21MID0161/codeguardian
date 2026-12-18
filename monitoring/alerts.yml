@@ -1,0 +1,59 @@
+# Alert rules. Firing alerts show on http://127.0.0.1:9090/alerts and are sent to Slack by Alertmanager.
+groups:
+  - name: codeguardian
+    rules:
+      - alert: OrchestratorDown
+        expr: up{job="codeguardian-orchestrator"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "The CodeGuardian orchestrator is not answering /metrics"
+      - alert: ScansFailing
+        expr: sum(increase(codeguardian_scans_total{status="failed"}[10m])) >= 3
+        labels: { severity: warning }
+        annotations:
+          summary: "3 or more scans failed in the last 10 minutes (they block, fail closed)"
+      - alert: SlowScans
+        expr: histogram_quantile(0.95, sum by (le) (rate(codeguardian_scan_duration_seconds_bucket[15m]))) > 600
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "95% of scans take longer than 10 minutes"
+      - alert: ScanBlocked
+        expr: sum(increase(codeguardian_gate_decisions_total{decision="block"}[5m])) > 0
+        labels: { severity: info }
+        annotations:
+          summary: "A scan was BLOCKED by the gate in the last 5 minutes (see the web app for the reasons)"
+
+  - name: infrastructure
+    rules:
+      - alert: HighCpu
+        expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 85
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Machine CPU above 85% for 5 minutes"
+      - alert: LowMemory
+        expr: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 10
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% of the machine's memory is free"
+      - alert: DiskAlmostFull
+        expr: 100 * node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 10
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 10% disk space left"
+      - alert: ContainerDown
+        # max_over_time: a stopped container's series ends, so remember its last sighting for 1 h
+        expr: time() - max by (service) (label_replace(max_over_time(container_last_seen{container_label_com_docker_compose_service!~"|elk-setup|kibana-setup"}[1h]), "service", "$1", "container_label_com_docker_compose_service", "(.+)")) > 60
+        labels: { severity: critical }
+        annotations:
+          summary: "Container {{ $labels.service }} is DOWN (stopped or crashed)"
+      - alert: ContainerHighMemory
+        expr: max by (service) (label_replace(container_memory_working_set_bytes{container_label_com_docker_compose_service!=""}, "service", "$1", "container_label_com_docker_compose_service", "(.+)")) > 1.5e9
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "A CodeGuardian container uses more than 1.5 GB memory"

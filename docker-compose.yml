@@ -3,6 +3,14 @@
 #   $env:A2A_AUTH_SECRET = <32+ random characters>     # never commit it; Key Vault in Phase 12
 #   docker compose up --build -d
 #   POST http://127.0.0.1:8000/scans {"repo_url": "local:seeded_repo"}  (header X-User)
+#   Web app: http://127.0.0.1:8000/ui (demo projects + .zip upload)
+#
+# Monitoring (Phase 13, docker): Prometheus scrapes the orchestrator's /metrics every 15 s; Grafana shows
+# the "CodeGuardian AI" dashboard. Set $env:GRAFANA_ADMIN_PASSWORD (never in a file) before `up`.
+#   Prometheus http://127.0.0.1:9090 (Status > Targets, Alerts)   Grafana http://127.0.0.1:3001 (admin)
+#   node-exporter (machine CPU/memory/disk) + cAdvisor (CPU/memory per CodeGuardian container) -> Prometheus.
+#   Alertmanager (no page of its own) sends Prometheus alerts to Slack: set $env:SLACK_WEBHOOK_URL
+#   (a Slack incoming-webhook URL, never in a file) before `up`; without it alerts show only in the UIs.
 #
 # Only the Orchestrator publishes a port (bound to 127.0.0.1); agents and MCP servers are reachable
 # only on the compose network. Agents call tools over MCP and have no database access.
@@ -27,14 +35,29 @@ x-common-env: &common-env
   PR_GATE_AGENT_URL: http://pr-gate-agent:8205
   A2A_AUTH_SECRET: ${A2A_AUTH_SECRET:?set A2A_AUTH_SECRET (32+ random characters) in your shell}
   OTEL_INSTRUMENTATION_A2A_SDK_ENABLED: "false"
+  # traces: one JSON log line per span -> Filebeat -> Elasticsearch, so Kibana shows trace_id / spans per scan
+  TRACES_TO_LOGS: ${TRACES_TO_LOGS:-true}
 
 x-github-app: &github-app
   GITHUB_APP_ID: ${GITHUB_APP_ID:-}
   GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
   GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
 
+# Logs as JSON files (rotated: 5 x 20 MB) so Filebeat (docker-compose.elk.yml) can read them on any host;
+# Docker Desktop otherwise defaults to its "local" driver, which Filebeat cannot read.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "20m", max-file: "5" }
+
+# Filebeat ships the logs of containers carrying this label (and nothing else on the Docker host).
+# A label, not the image name: after a rebuild a running container shows only an image ID.
+x-log-labels: &log-labels
+  codeguardian_logs: "true"
+
 x-agent: &agent
   restart: unless-stopped
+  logging: *logging
+  labels: *log-labels
   read_only: true
   tmpfs: [/tmp]
   security_opt: ["no-new-privileges:true"]
@@ -45,6 +68,8 @@ x-agent: &agent
 
 services:
   repo-mcp:
+    logging: *logging
+    labels: *log-labels
     build: { context: ., dockerfile: mcp_servers/repo_mcp/Dockerfile }
     image: codeguardian/repo-mcp:dev
     environment:
@@ -53,8 +78,11 @@ services:
       REPO_WORK_ROOT: /work
       REPO_ALLOW_LOCAL: ${REPO_ALLOW_LOCAL:-true}  # dev: lets local:<name> copy a sample repo
       REPO_LOCAL_SOURCE_ROOT: /srv/samples
+      UPLOAD_ENABLED: ${UPLOAD_ENABLED:-true}
+      UPLOAD_ROOT: /uploads
     volumes:
       - work:/work
+      - uploads:/uploads:ro  # web-app uploads, extracted by the orchestrator; copied into /work to scan
       - ./evaluation/seeded_repo:/srv/samples/seeded_repo:ro
     tmpfs: [/tmp]
     read_only: true
@@ -62,6 +90,8 @@ services:
     cap_drop: [ALL]
 
   analysis-mcp:
+    logging: *logging
+    labels: *log-labels
     build: { context: ., dockerfile: mcp_servers/analysis_mcp/Dockerfile }
     image: codeguardian/analysis-mcp:dev
     environment:
@@ -75,6 +105,8 @@ services:
     cap_drop: [ALL]
 
   github-mcp:
+    logging: *logging
+    labels: *log-labels
     build: { context: ., dockerfile: mcp_servers/github_mcp/Dockerfile }
     image: codeguardian/github-mcp:dev
     environment: { <<: *github-app, LOG_LEVEL: INFO }
@@ -116,6 +148,8 @@ services:
     environment: { <<: *common-env, AGENT_NAME: pr-gate }
 
   orchestrator:
+    logging: *logging
+    labels: *log-labels
     build: { context: ., dockerfile: services/orchestrator/Dockerfile }
     image: codeguardian/orchestrator:dev
     restart: unless-stopped
@@ -133,8 +167,15 @@ services:
       GITHUB_INSTALLATION_ID: ${GITHUB_INSTALLATION_ID:-}
       REPO_ALLOWED_OWNERS: ${REPO_ALLOWED_OWNERS:-}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      PROMETHEUS_METRICS: "true"  # /metrics for the prometheus service (port 8000 is bound to 127.0.0.1)
+      UPLOAD_ENABLED: ${UPLOAD_ENABLED:-true}
+      UPLOAD_ROOT: /uploads
+      SAMPLES_ROOT: /srv/demo/samples
     volumes:
       - reports:/app/.reports
+      - uploads:/uploads
+      - ./evaluation/samples:/srv/demo/samples:ro
+      - ./evaluation/seeded_repo:/srv/demo/seeded_repo:ro
     tmpfs: [/tmp]
     read_only: true
     security_opt: ["no-new-privileges:true"]
@@ -147,6 +188,113 @@ services:
       pr-gate-agent: { condition: service_healthy }
       github-mcp: { condition: service_healthy }
 
+  prometheus:
+    image: prom/prometheus:v3.17.0  # official image from Docker Hub, pinned
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      orchestrator: { condition: service_started }
+      alertmanager: { condition: service_started }
+
+  # Machine metrics (CPU, memory, disk, network of the Docker host / VM). Read-only view of the host.
+  node-exporter:
+    image: prom/node-exporter:v1.13.1  # official image from Docker Hub, pinned
+    restart: unless-stopped
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($$|/)
+    pid: host
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  # Per-container CPU / memory / network. Needs the Docker socket and cgroups (read-only mounts);
+  # Prometheus keeps only the CodeGuardian containers' series (prometheus.yml).
+  cadvisor:
+    image: ghcr.io/google/cadvisor:0.57.0  # official image (moved from gcr.io to ghcr.io), pinned
+    restart: unless-stopped
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,percpu,perf_event,process,referenced_memory,resctrl,sched,tcp,udp
+    privileged: true  # cAdvisor reads cgroup/kmsg data of every container; no port is published
+    devices: [/dev/kmsg]
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+
+  # Alerts from Prometheus (monitoring/alerts.yml) -> Slack. The webhook URL is a secret: it comes only from
+  # $SLACK_WEBHOOK_URL in your shell (or the VM's .slack.env), is written to a private file in this
+  # container's in-memory /tmp and removed from the environment before Alertmanager starts.
+  # Empty = no Slack; alerts still show in Grafana, Kibana and on the Prometheus Alerts page.
+  alertmanager:
+    image: prom/alertmanager:v0.35.1  # official image from Docker Hub, pinned
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        umask 077 && printf '%s' "$$SLACK_WEBHOOK_URL" > /tmp/slack_webhook_url && unset SLACK_WEBHOOK_URL &&
+        exec /bin/alertmanager --config.file=/etc/alertmanager/alertmanager.yml --storage.path=/alertmanager
+        --web.external-url=http://alertmanager:9093
+    environment:
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+    # no published port: alerts are read in Slack, Grafana (Alerting, Active alerts table) and Kibana
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  grafana:
+    image: grafana/grafana:13.4.0  # official image from Docker Hub, pinned
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"  # 3001 on the host: 3000 is often taken by a web frontend
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in your shell}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/codeguardian.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      prometheus: { condition: service_started }
+
 volumes:
   work:
   reports:
+  uploads:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:

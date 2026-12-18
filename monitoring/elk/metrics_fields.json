@@ -1,0 +1,184 @@
+{
+ "properties": {
+  "@timestamp": {
+   "type": "date"
+  },
+  "prometheus": {
+   "properties": {
+    "query": {
+     "properties": {
+      "orchestrator_up": {
+       "type": "double"
+      },
+      "targets_up": {
+       "type": "double"
+      },
+      "containers_running": {
+       "type": "double"
+      },
+      "machine_cpu": {
+       "type": "double"
+      },
+      "machine_memory": {
+       "type": "double"
+      },
+      "disk_used": {
+       "type": "double"
+      },
+      "service_up": {
+       "type": "double"
+      },
+      "cpu_per_container": {
+       "type": "double"
+      },
+      "memory_per_container": {
+       "type": "double"
+      },
+      "agent_calls": {
+       "type": "double"
+      },
+      "failed_agent_calls": {
+       "type": "double"
+      },
+      "avg_scan_time": {
+       "type": "double"
+      },
+      "p95_scan_time": {
+       "type": "double"
+      },
+      "avg_agent_call": {
+       "type": "double"
+      },
+      "steps_run": {
+       "type": "double"
+      },
+      "time_per_agent": {
+       "type": "double"
+      },
+      "calls_per_agent": {
+       "type": "double"
+      },
+      "time_per_step": {
+       "type": "double"
+      },
+      "scan_duration_avg": {
+       "type": "double"
+      },
+      "agent_call_time": {
+       "type": "double"
+      },
+      "tokens_in": {
+       "type": "double"
+      },
+      "tokens_out": {
+       "type": "double"
+      },
+      "tool_calls": {
+       "type": "double"
+      },
+      "cost": {
+       "type": "double"
+      },
+      "cost_per_scan": {
+       "type": "double"
+      },
+      "tokens_per_scan": {
+       "type": "double"
+      },
+      "tokens_5m": {
+       "type": "double"
+      },
+      "cost_per_hour": {
+       "type": "double"
+      },
+      "scans": {
+       "type": "double"
+      },
+      "blocked": {
+       "type": "double"
+      },
+      "approved_warn": {
+       "type": "double"
+      },
+      "approved": {
+       "type": "double"
+      },
+      "block_rate": {
+       "type": "double"
+      },
+      "overrides": {
+       "type": "double"
+      },
+      "decisions": {
+       "type": "double"
+      },
+      "findings_by_severity": {
+       "type": "double"
+      },
+      "findings_by_type": {
+       "type": "double"
+      },
+      "scans_5m": {
+       "type": "double"
+      },
+      "false_alarms": {
+       "type": "double"
+      },
+      "report_builds": {
+       "type": "double"
+      },
+      "validated_findings": {
+       "type": "double"
+      },
+      "agent_calls_per_scan": {
+       "type": "double"
+      },
+      "scans_failed": {
+       "type": "double"
+      },
+      "failed_steps": {
+       "type": "double"
+      },
+      "failed_agent_calls_2": {
+       "type": "double"
+      },
+      "alerts_firing": {
+       "type": "double"
+      },
+      "scan_duration_p95": {
+       "type": "double"
+      }
+     }
+    },
+    "labels": {
+     "properties": {
+      "agent": {
+       "type": "keyword"
+      },
+      "category": {
+       "type": "keyword"
+      },
+      "decision": {
+       "type": "keyword"
+      },
+      "kind": {
+       "type": "keyword"
+      },
+      "node": {
+       "type": "keyword"
+      },
+      "service": {
+       "type": "keyword"
+      },
+      "severity": {
+       "type": "keyword"
+      },
+      "status": {
+       "type": "keyword"
+      }
+     }
+    }
+   }
+  }
+ }
+}

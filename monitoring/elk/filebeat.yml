@@ -1,0 +1,25 @@
+# Filebeat: follow the logs of the CodeGuardian containers only and send them to Logstash.
+# Docker autodiscover starts one input per CodeGuardian application container (label codeguardian_logs=true,
+# set in docker-compose.yml; not the image name, which a rebuilt image's running container no longer shows);
+# log files of other projects on the same Docker host are never opened.
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      host: "unix:///var/run/docker.sock"
+      templates:
+        - condition:  # our own app containers (docker-compose.yml x-log-labels)
+            equals:
+              docker.container.labels.codeguardian_logs: "true"
+          config:
+            - type: filestream
+              id: "codeguardian-${data.docker.container.id}"
+              paths:
+                - "/var/lib/docker/containers/${data.docker.container.id}/*.log"
+              prospector.scanner.symlinks: true
+              parsers:
+                - container: {}
+
+output.logstash:
+  hosts: ["logstash:5044"]
+
+logging.level: warning

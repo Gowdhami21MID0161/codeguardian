@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from common.a2a_server import create_agent_app
 from common.config import Settings, get_settings
+from common.telemetry import instrument_app
 from common.telemetry import setup as setup_telemetry
 from services.agents import REGISTRY, agent_url
 from services.runtime import AgentRuntime
@@ -47,7 +48,9 @@ def create_service(
         async with open_toolbox(s, use_mcp=s.use_mcp) as tb:
             yield module.handlers(AgentRuntime(settings=s, toolbox=tb, use_llm=s.use_llm))
 
-    return create_agent_app(info, settings, open_handlers, public_url=agent_url(settings, agent))
+    app = create_agent_app(info, settings, open_handlers, public_url=agent_url(settings, agent))
+    instrument_app(app)
+    return app
 
 
 def _warm_up() -> None:

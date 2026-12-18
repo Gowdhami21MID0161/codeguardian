@@ -39,8 +39,8 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field, field_validator
 
 from common.config import Settings, get_settings
-from common.logging import get_logger, scan_context
-from common.telemetry import record_scan
+from common.logging import get_logger, mask_secrets, scan_context
+from common.telemetry import instrument_app, prometheus_metrics_app, record_scan, tracer
 from common.telemetry import setup as setup_telemetry
 from common.uploads import SKIP_PARTS, UploadRejected, extract_zip
 from memory.api import build_router, current_user
@@ -171,23 +171,31 @@ class Orchestrator:
 
     async def _run(self, scan_id: str, state: dict) -> None:
         async with self.sem:
-            t0 = time.monotonic()
-            try:
-                # the graph enforces the budget per node; this is the backstop for anything that hangs
-                await asyncio.wait_for(
-                    self.graph.ainvoke(state, self.config(scan_id)), self.s.run_timeout_seconds + 60
-                )
-            except Exception as e:
-                log.exception("scan crashed", extra={"scan_id": scan_id})
-                await self._record_crash(scan_id, state, f"{type(e).__name__}: {e}"[:300])
-            await self._metrics(scan_id, time.monotonic() - t0)
+            # one trace per scan: graph nodes, A2A calls and MCP calls below are its spans
+            with tracer.start_as_current_span("scan", attributes={"scan.id": scan_id}):
+                t0 = time.monotonic()
+                try:
+                    # the graph enforces the budget per node; this is the backstop for anything that hangs
+                    await asyncio.wait_for(
+                        self.graph.ainvoke(state, self.config(scan_id)), self.s.run_timeout_seconds + 60
+                    )
+                except Exception as e:
+                    log.exception("scan crashed", extra={"scan_id": scan_id})
+                    await self._record_crash(scan_id, state, f"{type(e).__name__}: {e}"[:300])
+                await self._metrics(scan_id, time.monotonic() - t0)
 
     async def _metrics(self, scan_id: str, duration_s: float) -> None:
         """Phase 13: one metrics record per finished scan; never affects the scan result."""
         try:
             snap = await self.graph.aget_state(self.config(scan_id))
+            values = dict(snap.values or {})
+            if not values.get("decision"):  # full scan: count the decision the gate would make (UI preview)
+                preview = _gate_preview(values, values.get("status") or "failed")
+                if preview:
+                    values["decision"] = {"decision": preview.get("decision")}
             with scan_context(scan_id):
-                record_scan(dict(snap.values or {}), duration_s)
+                record_scan(values, duration_s)
+                _log_outcome(values, duration_s)
         except Exception:
             log.warning("could not record scan metrics", extra={"scan_id": scan_id})
 
@@ -287,7 +295,7 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        setup_telemetry("orchestrator")
+        setup_telemetry("orchestrator", prometheus=settings.prometheus_metrics)
         if settings.use_llm and settings.agent_transport == "local":
             await asyncio.to_thread(_warm_up)  # heavy first imports off the event loop, before traffic
         tables = await asyncio.to_thread(open_tables, settings.memory_backend, settings)
@@ -314,6 +322,7 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
                 await deps.agents.aclose()
 
     app = FastAPI(title="CodeGuardian AI Orchestrator", version="0.10.0", lifespan=lifespan)
+    instrument_app(app)  # request spans when tracing is on
     app.include_router(build_router(lambda: app.state.store))
     app.include_router(build_webhook_router(lambda: app.state.orch, settings))
 
@@ -323,6 +332,11 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
     Orch = Annotated[Orchestrator, Depends(orch)]
     ScanId = Annotated[str, Path(pattern=SCAN_ID)]
     User = Annotated[str, Depends(current_user)]
+
+    if settings.prometheus_metrics:
+        # Scraped by Prometheus on the compose network. Counts only (no code, paths or secrets); keep it
+        # off where the orchestrator is public (Container Apps uses Azure Monitor instead).
+        app.mount("/metrics", prometheus_metrics_app())
 
     @app.get("/health")
     async def health() -> dict:
@@ -536,6 +550,21 @@ def create_app(settings: Settings | None = None, make_deps=None) -> FastAPI:
     return app
 
 
+def _log_outcome(v: dict, duration_s: float) -> None:
+    """One summary line per finished scan, so failures reach the logs (Kibana, Grafana) as ERROR/WARNING."""
+    status = v.get("status") or "failed"
+    errors = [mask_secrets(str(e))[:300] for e in (v.get("errors") or [])][:10]
+    decision = (v.get("decision") or {}).get("decision")
+    extra = {"status": status, "decision": decision, "errors": errors, "duration_s": round(duration_s, 1)}
+    if status == "failed":
+        reason = "; ".join(errors) or "no reason recorded"
+        log.error("scan failed (fail closed): " + reason[:500], extra=extra)
+    elif errors:
+        log.warning("scan finished with errors: " + "; ".join(errors)[:500], extra=extra)
+    else:
+        log.info("scan finished", extra=extra)
+
+
 def _pipeline(v: dict) -> dict:
     """Numbers per stage for the UI's workflow view (counts only: no code or finding text)."""
     validation = v.get("validation") or {}
@@ -551,6 +580,7 @@ def _pipeline(v: dict) -> dict:
         "tokens": sum(int(u.get("input", 0)) + int(u.get("output", 0)) for u in usage if isinstance(u, dict)),
         "started_at": v.get("started_at"),
         "commit": v.get("commit"),
+        "ai": get_settings().use_llm,  # False: AI step switched off on this server (static analysers only)
     }
 
 

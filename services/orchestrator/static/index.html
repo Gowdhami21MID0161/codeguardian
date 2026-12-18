@@ -668,7 +668,9 @@ function renderFlow(s, v) {
     ["Prepare repository", p.files ? `${p.files} files fetched into an isolated workspace` + (s.mode === "pr" ? `; ${p.changed_files} changed in the PR` : "") + (p.commit ? ` · commit ${String(p.commit).slice(0, 7)}` : "") : "Fetch the code (never executed)", p.files > 0, 0],
     ["Static analysis", has((h) => h.skill === "static_scan") ? `Semgrep, Bandit, Gitleaks, pip-audit, Ruff: ${p.static_findings} raw results` : "Semgrep · Bandit · Gitleaks · pip-audit · Ruff",
       has((h) => h.skill === "static_scan"), ms((h) => h.skill === "static_scan")],
-    ["AI scan of risky files", has(scanF) ? `${p.ai_files} highest-risk file(s) reviewed in ${hops.filter(scanF).length} parallel group(s); ${p.ai_proposed} candidate finding(s)` : "AI agent + security knowledge base on the riskiest files",
+    ["AI scan of risky files", has(scanF) ? `${p.ai_files} highest-risk file(s) reviewed in ${hops.filter(scanF).length} parallel group(s); ${p.ai_proposed} candidate finding(s)`
+      : p.ai === false ? "Skipped: the AI is switched off on this server (USE_LLM=false), so only the static analysers ran"
+      : done ? "Skipped: no file needed an AI review" : "AI agent + security knowledge base on the riskiest files",
       has(scanF), ms(scanF)],
     ["Validate findings", has((h) => h.agent === "validator") ? `${p.validated} confirmed, ${p.rejected} dropped as false positives or duplicates` : "Re-check every finding against the code",
       has((h) => h.agent === "validator"), ms((h) => h.agent === "validator")],

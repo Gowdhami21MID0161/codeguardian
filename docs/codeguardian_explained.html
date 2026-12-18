@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeGuardian AI explained</title>
+<meta name="claude:search" content="An explainer for the CodeGuardian AI capstone: an agentic code-review and pull-request security gate on Azure. It shows the architecture diagram, how one scan flows through the agents, which tool or library each part uses, the gate rules, the monitoring stack, the 14 build phases, verified results, and how to run and check the system locally. Reads like an engineering datasheet or project handbook.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#eee);--mute:light-dark(#5c5c5c,#a8a8a8);--line:light-dark(#d9d9d9,#333);--red:#e4002b;--soft:light-dark(#f3f3f3,#191919)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-inline:max(5vw,16px);border-top:6px solid var(--ink)}
+.wrap{max-width:1240px;margin:auto}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;font-stretch:112%;font-weight:800;margin:0 0 12px}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-stretch:112%;font-weight:800;margin:0 0 6px}
+h3{font-size:18px;margin:0 0 4px}
+p{max-width:70ch;margin:0 0 12px}
+.lead{font-size:19px;max-width:62ch}
+.mute{color:var(--mute)}
+.nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;font-weight:600}
+.nav a{color:var(--ink);text-decoration-color:var(--red);text-underline-offset:4px}
+figure{margin:26px 0 0}figcaption{color:var(--mute);font-size:14px;margin-top:8px;max-width:80ch}
+.dia{overflow-x:auto}.dia svg{width:100%;min-width:760px;height:auto;display:block}
+svg text{font:600 13px Archivo,sans-serif;fill:currentColor}svg .s{font-weight:400;font-size:11.5px;fill:var(--mute)}
+svg rect{fill:var(--bg);stroke:currentColor;stroke-width:1.4}svg .hot{stroke:var(--red);stroke-width:2.4}
+svg .ln{stroke:currentColor;stroke-width:1.3;fill:none}svg .dash{stroke-dasharray:4 4}
+.steps{display:grid;gap:0;margin-top:20px;counter-reset:n}
+.step{display:grid;grid-template-columns:clamp(60px,9vw,110px) minmax(0,1fr);gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+.step b.n{font-size:clamp(30px,4vw,46px);font-stretch:112%;font-weight:800;line-height:1}
+.step .who{font-size:14px;color:var(--mute)}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px;margin-top:20px;background:var(--line);border:2px solid var(--ink)}
+.rules div{background:var(--bg);padding:16px}.rules .v{font-weight:800;font-size:20px;font-stretch:112%}
+.rules .block{color:var(--red)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;margin-top:18px;font-size:15px}
+th{text-align:left;border-bottom:3px solid var(--ink);padding:8px 10px 8px 0;font-size:14px}
+td{border-bottom:1px solid var(--line);padding:9px 10px 9px 0;vertical-align:top}
+td:first-child{font-weight:700;white-space:nowrap}
+code{font:14px ui-monospace,Consolas,monospace;background:var(--soft);padding:1px 5px}
+pre{background:var(--soft);padding:14px;font:14px/1.5 ui-monospace,Consolas,monospace;overflow-x:auto;margin:8px 0 0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:24px;margin-top:20px}
+.figs b{display:block;font-size:clamp(36px,5vw,54px);font-stretch:112%;font-weight:800;line-height:1}
+.figs b.r{color:var(--red)}.figs span{font-size:14px;color:var(--mute)}
+.phase{display:grid;grid-template-columns:44px 1fr auto;gap:12px;padding:8px 0;border-top:1px solid var(--line);align-items:baseline}
+.phase b{font-size:22px;font-weight:800}.phase em{font-style:normal;font-size:13px;font-weight:700}
+.phase em.p{color:var(--red)}
+.copy{float:right;font:600 14px Archivo,sans-serif;min-height:36px;padding:6px 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+.copy:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:28px;margin-top:16px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:400}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<section class="band" style="border-top:14px solid var(--red)"><div class="wrap">
+<h1>CodeGuardian AI explained</h1>
+<p class="lead">CodeGuardian AI reviews Python code for vulnerabilities and bugs, writes a checked report, and acts as a security gate on GitHub pull requests. Static analysers find the evidence, AI agents explain and check it, and the final merge decision is made by plain code, never by the AI.</p>
+<div class="nav scroll"><a href="#flow">How a scan flows</a><a href="#gate">Gate rules</a><a href="#parts">Parts and tools</a><a href="#monitor">Monitoring</a><a href="#safety">Safety rules</a><a href="#phases">Phases</a><a href="#results">Results</a><a href="#run">Run and check</a></div>
+
+<figure class="dia">
+<svg viewBox="0 0 1000 600" role="img" aria-label="Architecture: GitHub and the web UI call the Orchestrator, which calls five agents over A2A; agents use MCP tool servers and Azure services; monitoring watches every container.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<!-- inputs -->
+<rect x="10" y="40" width="170" height="58"/><text x="22" y="64">GitHub pull request</text><text class="s" x="22" y="84">webhook, HMAC-signed</text>
+<rect x="10" y="130" width="170" height="58"/><text x="22" y="154">Web UI  /ui</text><text class="s" x="22" y="174">upload, repo, demo, PR</text>
+<rect x="10" y="220" width="170" height="58"/><text x="22" y="244">REST API</text><text class="s" x="22" y="264">POST /scans, reports</text>
+<!-- orchestrator -->
+<rect x="250" y="40" width="210" height="238" class="hot"/><text x="264" y="66">Orchestrator</text><text class="s" x="264" y="86">FastAPI + LangGraph</text>
+<text class="s" x="264" y="114">prepare_repo</text><text class="s" x="264" y="134">scan (fan-out per file group)</text><text class="s" x="264" y="154">validate_findings</text><text class="s" x="264" y="174">build_report ⇄ validate_report</text><text class="s" x="264" y="194">decide_pr / publish</text><text class="s" x="264" y="214">notify_github · human_review</text>
+<text x="264" y="258" fill="var(--red)" style="fill:var(--red)">Gate policy = code</text>
+<path class="ln" d="M180 69H248" marker-end="url(#ar)"/><path class="ln" d="M180 159H248" marker-end="url(#ar)"/><path class="ln" d="M180 249H248" marker-end="url(#ar)"/>
+<!-- agents -->
+<text x="540" y="28">A2A agents (signed token per call)</text>
+<rect x="540" y="40" width="200" height="40"/><text x="552" y="65">Scanner</text>
+<rect x="540" y="90" width="200" height="40"/><text x="552" y="115">Code Validator</text>
+<rect x="540" y="140" width="200" height="40"/><text x="552" y="165">Report Generator</text>
+<rect x="540" y="190" width="200" height="40"/><text x="552" y="215">Report Validator</text><text class="s" x="668" y="215">or Foundry</text>
+<rect x="540" y="240" width="200" height="40"/><text x="552" y="265">PR Gate</text>
+<path class="ln" d="M460 60H538M460 110H538M460 160H538M460 210H538M460 260H538" marker-end="url(#ar)"/>
+<text class="s" x="472" y="296">A2A JSON-RPC</text>
+<!-- mcp -->
+<text x="800" y="28">MCP tool servers</text>
+<rect x="800" y="40" width="190" height="52"/><text x="812" y="62">repo-mcp</text><text class="s" x="812" y="80">read files, path-safe</text>
+<rect x="800" y="110" width="190" height="52"/><text x="812" y="132">analysis-mcp</text><text class="s" x="812" y="150">Semgrep Bandit pip-audit…</text>
+<rect x="800" y="236" width="190" height="52"/><text x="812" y="258">github-mcp</text><text class="s" x="812" y="276">checks + reviews (write)</text>
+<path class="ln" d="M740 58H798" marker-end="url(#ar)"/><path class="ln" d="M740 66C770 70 770 130 798 134" marker-end="url(#ar)"/>
+<path class="ln" d="M740 260H798" marker-end="url(#ar)"/><text class="s" x="752" y="250">MCP</text>
+<path class="ln dash" d="M895 236V200H895" /><text class="s" x="842" y="214">→ GitHub</text>
+<!-- azure -->
+<text x="10" y="352">Azure services</text>
+<rect x="10" y="364" width="180" height="56"/><text x="22" y="388">Azure OpenAI</text><text class="s" x="22" y="406">gpt-4.1-mini, embeddings</text>
+<rect x="206" y="364" width="180" height="56"/><text x="218" y="388">AI Search (RAG)</text><text class="s" x="218" y="406">OWASP / CWE knowledge</text>
+<rect x="402" y="364" width="180" height="56"/><text x="414" y="388">Cosmos DB</text><text class="s" x="414" y="406">runs, findings, feedback</text>
+<rect x="598" y="364" width="180" height="56"/><text x="610" y="388">Blob Storage</text><text class="s" x="610" y="406">HTML / PDF reports</text>
+<rect x="794" y="364" width="196" height="56"/><text x="806" y="388">Key Vault + identity</text><text class="s" x="806" y="406">secrets, never in code</text>
+<path class="ln dash" d="M600 280C560 330 200 320 120 362" marker-end="url(#ar)"/><text class="s" x="250" y="330">agents reason, search knowledge</text>
+<path class="ln dash" d="M360 278V300C360 330 470 340 490 362" marker-end="url(#ar)"/><text class="s" x="440" y="350">memory</text>
+<!-- monitoring -->
+<text x="10" y="472">Monitoring (Docker) · App Insights (Azure)</text>
+<rect x="10" y="484" width="230" height="56"/><text x="22" y="508">Prometheus + Grafana</text><text class="s" x="22" y="526">metrics, 5-section dashboard</text>
+<rect x="256" y="484" width="230" height="56"/><text x="268" y="508">ELK + Filebeat</text><text class="s" x="268" y="526">JSON logs, search by scan_id</text>
+<rect x="502" y="484" width="230" height="56"/><text x="514" y="508">Alertmanager → Slack</text><text class="s" x="514" y="526">9 alert rules</text>
+<rect x="748" y="484" width="242" height="56"/><text x="760" y="508">node-exporter + cAdvisor</text><text class="s" x="760" y="526">machine + container CPU, memory</text>
+<path class="ln" d="M240 512H254M486 512H500" />
+<text class="s" x="10" y="580">All services are containers: Docker Compose locally / on the VM, Azure Container Apps in the cloud (only the Orchestrator is public).</text>
+</svg>
+<figcaption>The Orchestrator is the only entry point. It runs the LangGraph pipeline and calls each agent over A2A; agents reach code and tools only through MCP servers; only the PR Gate may write to GitHub.</figcaption>
+</figure>
+</div></section>
+
+<section class="band" id="flow"><div class="wrap">
+<h2>How one scan flows</h2>
+<p class="mute">What happens between "a pull request is opened" and "a red or green check appears on GitHub". Each step is a LangGraph node; each is guarded by a deadline and fails closed.</p>
+<div class="steps" id="steps"></div>
+</div></section>
+
+<section class="band" id="gate"><div class="wrap">
+<h2>The gate decides in code</h2>
+<p>The AI never decides whether a PR may merge. <code>services/pr_gate_agent/policy.py</code> applies these rules to the validated findings, the same way every time.</p>
+<div class="rules">
+<div><div class="v block">BLOCK</div>Any validated critical or major vulnerability, bug or error. GitHub: check failure + "request changes".</div>
+<div><div class="v">APPROVE with warnings</div>Only minor findings or code smells.</div>
+<div><div class="v">APPROVE</div>No findings.</div>
+<div><div class="v block">BLOCK (fail closed)</div>Scan failed, timed out, went over a limit, or the report failed validation.</div>
+<div><div class="v">Override</div>A reviewer may approve a block; the reason, user and time are stored in Cosmos DB.</div>
+</div>
+</div></section>
+
+<section class="band" id="parts"><div class="wrap">
+<h2>Every part, the tool behind it, and what it talks to</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Part</th><th>Built with</th><th>What it does</th><th>Connected to</th></tr></thead><tbody id="parts-t"></tbody></table></div>
+</div></section>
+
+<section class="band" id="monitor"><div class="wrap">
+<h2>Monitoring: what each tool watches</h2>
+<p>The app emits OpenTelemetry metrics (<code>codeguardian_*</code>) and JSON log lines carrying the <code>scan_id</code>. In Azure they go to Application Insights; in Docker and on the VM to these open-source tools.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Tool</th><th>Version</th><th>Answers</th><th>Open at</th></tr></thead><tbody id="mon-t"></tbody></table></div>
+<div class="two">
+<div><h3>Grafana dashboard "CodeGuardian AI - monitoring"</h3><p>Built for this project by <code>monitoring/grafana/build_dashboard.py</code>, 5 sections: <b>Platform Health</b> (up/down, CPU, memory, disk, active alerts), <b>Agent Performance</b> (calls, time per agent and per step), <b>LLM Usage and Cost</b> (tokens, estimated cost; 0 in Docker because the containers run without the LLM), <b>PR Gate and Quality</b> (blocked / warnings / approved, findings by severity), <b>Errors and Logs</b> (failures, error log lines from Elasticsearch).</p></div>
+<div><h3>Logs path</h3><p>Container writes JSON to stdout → Docker json-file log → <b>Filebeat</b> (only containers labelled <code>codeguardian_logs=true</code>) → <b>Logstash</b> (parses fields, drops /health) → <b>Elasticsearch</b> index <code>codeguardian-logs-*</code> (14 days) → <b>Kibana</b> Discover and the Grafana "logs (ELK)" dashboard. Secrets are masked before a line is written.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="safety"><div class="wrap">
+<h2>Nine rules every part follows</h2>
+<div class="scroll"><table class="stack"><thead><tr><th>Rule</th><th>How it is enforced</th></tr></thead><tbody id="safe-t"></tbody></table></div>
+</div></section>
+
+<section class="band" id="phases"><div class="wrap">
+<h2>Built in 14 phases</h2>
+<div id="ph"></div>
+</div></section>
+
+<section class="band" id="results"><div class="wrap">
+<h2>Verified results</h2>
+<div class="figs">
+<div><b>8 / 8</b><span>demo projects got their expected verdict (6 block, 1 warnings, 1 approve), checked 18 Dec 2026</span></div>
+<div><b>75 / 75</b><span>findings quote code that really is at the reported file and lines</span></div>
+<div><b class="r">93%</b><span>of seeded vulnerabilities found (14 of 15)</span></div>
+<div><b>97%</b><span>precision on the seeded app (1 false alarm in 32)</span></div>
+<div><b>69%</b><span>overall recall with analysers only; 75–84% with the LLM agents on</span></div>
+<div><b>167 s</b><span>full scan of the 197-file project repo on Azure Container Apps, 10 A2A hops, approved report</span></div>
+</div>
+<p class="mute" style="margin-top:18px">Metrics cross-check: Prometheus counted exactly 8 scans and 6 / 1 / 1 decisions, and 75 findings by severity, the same as the reports. GitHub live test: PR with SQL injection → check failure + 1 annotation + "request changes"; docs-only PR → check success + approve.</p>
+</div></section>
+
+<section class="band" id="run"><div class="wrap">
+<h2>Run it and check it</h2>
+<p>Docker Desktop must be running. From the project folder in PowerShell:</p>
+<button class="copy" id="cp" type="button">Copy</button>
+<pre id="cmd">Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\monitoring\start.ps1</pre>
+<p class="mute" style="margin-top:8px">Starts all 18 containers (app, monitoring, ELK). <code>.\monitoring\start.ps1 -NoElk</code> skips ELK; <code>-Stop</code> stops everything. Passwords are in the gitignored <code>.env.monitoring</code>.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Open</th><th>Address</th><th>What to check</th></tr></thead><tbody id="chk-t"></tbody></table></div>
+</div></section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const row=(r,code)=>'<tr>'+r.map((c,i)=>'<td>'+(code&&code.includes(i)?c:esc(c))+'</td>').join('')+'</tr>';
+
+const steps=[
+["Trigger","Orchestrator (webhook.py)","GitHub sends a pull_request event. The signature (HMAC) is checked on the raw body first; unsigned or forged calls get 401. Duplicates are dropped by delivery id + commit. The web UI and API start scans the same way."],
+["Open PR","PR Gate agent → github-mcp","A neutral check run \"CodeGuardian AI\" appears on the PR. The changed files are listed with a read-only GitHub token."],
+["Prepare","Orchestrator → repo-mcp","The repository is cloned into an isolated workspace. Only changed files plus the modules that import them are scanned. Limits: max files, deadline."],
+["Scan","Scanner agent (LangChain) → analysis-mcp, repo-mcp, AI Search","Semgrep, Bandit, pip-audit, Gitleaks and Ruff run first and produce the evidence. Files are ranked by risk; the LLM agent reads each risky file with read-only tools and RAG knowledge, and every finding is anchored to real lines. Files are scanned in parallel groups (LangGraph Send fan-out)."],
+["Validate","Code Validator agent","Each finding is re-checked against the code: false alarms are dropped, severity can move by one step, tool-backed critical/major vulnerabilities are never dismissed. Past reviewer feedback from Cosmos DB suppresses known false alarms."],
+["Report","Report Generator ⇄ Report Validator","A report is written (Markdown, HTML, PDF) and then checked: does it match the findings, are secrets masked, are lines real. A bad report is rebuilt at most 2 times; still bad → fail closed."],
+["Decide","PR Gate policy (code)","The gate rules turn validated findings into BLOCK, APPROVE with warnings or APPROVE."],
+["Publish","PR Gate agent → github-mcp","The check run turns red or green with line annotations, and a review is posted (approve or request changes). The report goes to Blob Storage, the run to Cosmos DB, metrics to Prometheus / App Insights."],
+["Override","Human reviewer","A blocked PR waits (LangGraph interrupt). A reviewer can override with a reason; who, why and when are stored."]
+];
+document.getElementById('steps').innerHTML=steps.map((s,i)=>`<div class="step"><b class="n">${i+1}</b><div><h3>${esc(s[0])}</h3><div class="who">${esc(s[1])}</div><p>${esc(s[2])}</p></div></div>`).join('');
+
+const parts=[
+["Orchestrator","FastAPI 0.168, LangGraph 1.3.3, uvicorn","Runs the scan pipeline as a graph, holds the gate policy, serves the web UI, API, GitHub webhook and /metrics","GitHub, all agents (A2A), Cosmos DB, Blob, Prometheus"],
+["Scanner agent","LangChain 1.6 + Azure OpenAI gpt-4.1-mini (temperature 0, structured output)","Plans the scan, runs analysers, explains findings, cites knowledge","analysis-mcp, repo-mcp, AI Search"],
+["Code Validator agent","LangChain + gpt-4.1-mini","Confirms or rejects each finding against the real code","repo-mcp, memory (suppressions)"],
+["Report Generator","Plain Python (render.py writes Markdown, HTML and PDF itself, no template library)","Builds the report from validated findings only, secrets masked","Report Validator"],
+["Report Validator","Local LLM judge or Azure AI Foundry Agent Service (azure-ai-projects 2.12)","Mechanical checks in code + an LLM judgement; any error = not approved","Foundry project"],
+["PR Gate agent","Python; Microsoft Agent Framework 1.27 variant with a policy guard","Turns the decision into a GitHub check run and review","github-mcp (only writer to GitHub)"],
+["A2A","a2a-sdk 1.4.1 (JSON-RPC)","Agent-to-agent calls; each call carries an HMAC token for that agent and the scan id; timeout → retry once → fail closed","Orchestrator ↔ every agent"],
+["repo-mcp","MCP SDK 2.3 server","Clone and read files; every path is resolved and rejected if outside the workspace","Scanner, Validator"],
+["analysis-mcp","MCP server + Semgrep 1.189, Bandit 1.9.4, pip-audit 2.10.1, Ruff 0.17.7, Gitleaks","Runs the analysers in their own container, never executes scanned code, ignores the repo's own suppressions","Scanner"],
+["github-mcp","MCP server + GitHub App (JWT → installation token)","Read scope for code, separate write scope for checks and reviews","GitHub API"],
+["Knowledge (RAG)","Azure AI Search, text-embedding-3-small (1536 dims)","70 chunks of OWASP / CWE / fix guidance; hybrid keyword + vector search (MRR 1.00 on the test set)","Scanner"],
+["Memory","Cosmos DB (runs, findings, feedback, checkpoints); own LangGraph checkpointer","Scan history, new / existing / fixed findings, reviewer feedback, resumable workflows","Orchestrator"],
+["Reports","Azure Blob Storage","Stores HTML / PDF reports; the UI hands out signed links valid 10 minutes","Orchestrator"],
+["Secrets","Azure Key Vault + managed identity; .env locally (gitignored)","No key in code, image or git; secrets masked in reports and logs","All services"],
+["Hosting","Docker Compose locally and on the VM; Azure Container Apps + ACR in the cloud","One container per service, non-root, read-only file system; only the Orchestrator is reachable from outside","—"],
+["Evaluation","seeded repo with 32 known defects, ground_truth.csv, evaluate.py, 8 demo projects, 10-PR set","Measures recall, precision and F1; checks every demo verdict","—"]
+];
+document.getElementById('parts-t').innerHTML=parts.map(r=>row(r)).join('');
+
+const mon=[
+["Prometheus","3.17.0","Collects the numbers every 15 s: scans, decisions, findings, agent and step times, machine and container use; evaluates alert rules","127.0.0.1:9090"],
+["Grafana","13.4.0","Dashboards: CodeGuardian AI - monitoring, logs (ELK), Node Exporter Full (1860), Cadvisor exporter (14282), Prometheus Overview (3662)","127.0.0.1:3001"],
+["Alertmanager","0.35.1","Groups alerts and sends them to a Slack channel; also visible in Grafana → Alerting","127.0.0.1:9093"],
+["node-exporter","1.13.1","CPU, memory and disk of the machine","(scraped by Prometheus)"],
+["cAdvisor","0.57.0","CPU and memory per container (only this project's)","(scraped by Prometheus)"],
+["Elasticsearch, Logstash, Kibana, Filebeat","9.5.8","Store and search every log line; least-privilege users for writing and for Grafana","Kibana 127.0.0.1:5601"]
+];
+document.getElementById('mon-t').innerHTML=mon.map(r=>row(r)).join('');
+
+const safe=[
+["Evidence first","Analysers produce the evidence; evidence.anchor() drops any finding whose code is not at the stated lines"],
+["One finding schema","Every agent exchanges common.models.Finding (Pydantic): category, severity, file, lines, evidence, fix"],
+["Gate is code","policy.py; fail-closed blocks cannot be overridden by findings text"],
+["Repo content is untrusted","Prompts wrap scanned code as data; prompt-injection tests in tests/test_phase13.py"],
+["Never run scanned code","Analysers only read; they run in the analysis-mcp container"],
+["No secrets in code","Key Vault / managed identity in Azure, gitignored .env locally, gitleaks pre-commit hook, masking in logs and reports"],
+["Path safety","common/sandbox.py rejects any path outside the workspace"],
+["Limits everywhere","Max files, tokens per scan, tool calls, deadline, 2 report rebuilds; over a limit → BLOCK"],
+["Least privilege","Read-only repo token for scanning, separate write scope, only the Orchestrator has ingress, read-only containers"]
+];
+document.getElementById('safe-t').innerHTML=safe.map(r=>row(r)).join('');
+
+const ph=[
+["Azure foundation","Foundry (gpt-4.1-mini, embeddings), AI Search, Cosmos DB, one client module","done"],
+["Repo and skeleton","git, virtual envs, Finding model, config, JSON logging, pre-commit","done"],
+["MCP servers","repo, analysis, github; seeded repo with 32 defects","done"],
+["RAG knowledge base","70 chunks in AI Search, hybrid retrieve, eval 10/10","done"],
+["Scanner agent","LangChain agent over analysers + RAG","done"],
+["Validation agents","Code validator, report generator, report validator loop","done"],
+["Memory","Cosmos DB store, finding tracking, feedback, checkpointer","done"],
+["LangGraph orchestration","Graph, fan-out, retries, fail closed, FastAPI","done"],
+["Services + A2A","Each agent a service, signed calls, Docker Compose","done"],
+["PR gate on GitHub","GitHub App, webhook, check runs, reviews — tested live","done"],
+["Foundry + Agent Framework","Report validator on Foundry, MAF PR gate and workflows","in progress"],
+["Container Apps deploy","ACR, Key Vault, managed identity, gw-* apps — tested live","done"],
+["Observability and evaluation","Telemetry, Prometheus/Grafana, ELK, Slack alerts, VM, evaluation","in progress"],
+["Demo and handover","Web UI, demo projects, docs, guides","in progress"]
+];
+document.getElementById('ph').innerHTML=ph.map((p,i)=>`<div class="phase"><b>${i+1}</b><div><b style="font-size:16px">${esc(p[0])}</b> <span class="mute">${esc(p[1])}</span></div><em class="${p[2]==='done'?'':'p'}">${esc(p[2])}</em></div>`).join('');
+
+const chk=[
+["Web app","http://127.0.0.1:8000/ui","Type a name, New scan, pick a demo project: Shop API → BLOCKED, Clean library → APPROVED, Style warnings → warnings. Open Findings, Report, Downloads"],
+["Grafana","http://127.0.0.1:3001","Dashboards → CodeGuardian AI - monitoring: the numbers match the scans you ran"],
+["Prometheus","http://127.0.0.1:9090","Status → Targets: all 5 UP. Query codeguardian_scans_total"],
+["Alertmanager","http://127.0.0.1:9093","Alerts such as ScanBlocked after a blocked scan; in Slack once SLACK_WEBHOOK_URL is set"],
+["Kibana","http://127.0.0.1:5601","User elastic, password ELASTIC_PASSWORD in .env.monitoring. Discover → CodeGuardian logs → search scan_id : \"scan-…\""],
+["Tests","python -m pytest","312 tests: schema, path safety, gate policy, agents, A2A auth, webhook, monitoring config"]
+];
+document.getElementById('chk-t').innerHTML=chk.map(r=>row(r)).join('');
+
+const cp=document.getElementById('cp');
+cp.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('cmd').textContent);cp.textContent='Copied'}catch(e){cp.textContent='Select and copy'}});
+}
+</script>
+</body>
+</html>

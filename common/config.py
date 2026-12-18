@@ -137,6 +137,7 @@ class Settings(BaseSettings):
     memory_backend: str = "memory"  # memory (dev) | cosmos
     report_sink: str = "local"  # local (dev, .reports/) | blob
     use_mcp: bool = False  # reach tools over MCP (services) instead of in-process (dev)
+    prometheus_metrics: bool = False  # serve /metrics for Prometheus (docker compose monitoring)
     use_llm: bool = True  # false = static analysers + mechanical checks only (offline / CI)
     run_timeout_seconds: int = 1200  # whole graph, fail closed when exceeded
     max_concurrent_scans: int = 2

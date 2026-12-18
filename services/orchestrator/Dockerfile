@@ -16,7 +16,7 @@ COPY memory/ /app/memory/
 COPY rag/ /app/rag/
 COPY services/ /app/services/
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /app/.reports && chown 10001 /app/.reports
+    && mkdir -p /app/.reports /uploads && chown 10001 /app/.reports /uploads
 USER 10001
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=6 \

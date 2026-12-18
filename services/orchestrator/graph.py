@@ -33,6 +33,7 @@ from langgraph.types import Send, interrupt
 from common.config import Settings
 from common.logging import get_logger, scan_context
 from common.models import Finding
+from common.telemetry import NODE_DURATION, tracer
 from memory.store import MemoryStore, RunRecord
 from memory.tracking import History, track
 from services.agents import AgentError, Agents, LocalAgents, recording_hops
@@ -142,8 +143,16 @@ def guarded(name: str):
     def deco(fn):
         @functools.wraps(fn)
         async def wrapper(state: dict) -> dict:
-            with scan_context(state.get("scan_id")), recording_hops() as hops:
+            span_attrs = {"scan.id": state.get("scan_id") or ""}
+            with (
+                scan_context(state.get("scan_id")),
+                tracer.start_as_current_span(f"node {name}", attributes=span_attrs),
+                recording_hops() as hops,
+            ):
+                t0 = time.monotonic()
                 out = await _run(state)
+                outcome = "failed" if out.get("failed") else "ok"
+                NODE_DURATION.record(time.monotonic() - t0, {"node": name, "outcome": outcome})
                 return {**out, "hops": hops} if hops else out
 
         async def _run(state: dict) -> dict:

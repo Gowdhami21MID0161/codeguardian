@@ -1,0 +1,36 @@
+# Optional overlay: switch the AI agents on in Docker (USE_LLM=true) with the Azure OpenAI / AI Search keys
+# from your gitignored .env. Used by `monitoring\start.ps1 -AI`; the keys reach the containers as
+# environment variables only (never a file or an image). Each scan then calls gpt-4.1-mini (costs money).
+# Least privilege: only the agents that reason get the model key; only the scanner gets the search key
+# (RAG). The Orchestrator, PR Gate and MCP servers get no AI keys.
+x-aoai: &aoai
+  USE_LLM: "true"
+  AOAI_ENDPOINT: ${AOAI_ENDPOINT:?AOAI_ENDPOINT missing (monitoring\start.ps1 -AI reads it from .env)}
+  AOAI_API_KEY: ${AOAI_API_KEY:?AOAI_API_KEY missing}
+  AOAI_API_VERSION: ${AOAI_API_VERSION:-2024-10-21}
+  CHAT_DEPLOYMENT: ${CHAT_DEPLOYMENT:?CHAT_DEPLOYMENT missing}
+
+services:
+  scanner-agent:
+    environment:
+      <<: *aoai
+      # Knowledge base (RAG) is optional: without SEARCH_ENDPOINT the start script sets RAG_ENABLED=false.
+      RAG_ENABLED: ${RAG_ENABLED:-true}
+      EMBED_DEPLOYMENT: ${EMBED_DEPLOYMENT:-}
+      EMBED_DIMENSIONS: ${EMBED_DIMENSIONS:-1536}
+      SEARCH_ENDPOINT: ${SEARCH_ENDPOINT:-}
+      SEARCH_INDEX: ${SEARCH_INDEX:-security-knowledge}
+      SEARCH_API_KEY: ${SEARCH_API_KEY:-}
+  validator-agent:
+    environment:
+      <<: *aoai
+      # Critical/major findings beyond this limit are not AI-checked, so the scan fails closed (BLOCK, no
+      # report). 80 is too few for a whole repository (this project's own repo has ~94 critical/major).
+      MAX_VALIDATE_FINDINGS: ${MAX_VALIDATE_FINDINGS:-250}
+  report-agent:
+    environment: *aoai
+  report-validator-agent:
+    environment: *aoai
+  orchestrator:
+    environment:
+      USE_LLM: "true"  # runs the AI step of the graph; the model calls happen in the agents

@@ -136,6 +136,31 @@ For full scans and uploads there is no PR, so the page shows what the same deter
 Uploads are untrusted: size and entry limits, no `..`/absolute paths/symlinks, wrapping folder stripped, nothing is executed
 (`common/uploads.py`, `tests/test_uploads.py`). Identity: "Name (dev)" sends `X-User`; "API key" sends `Authorization: Bearer`.
 
+## Monitoring (Prometheus, Grafana, Alertmanager, ELK in Docker)
+
+`docker compose up` also starts **Prometheus** (`prom/prometheus:v3.17.0`) and **Grafana**
+(`grafana/grafana:13.4.0`) from Docker Hub. The orchestrator publishes its scan metrics at `/metrics`
+(`PROMETHEUS_METRICS=true`); Prometheus reads them every 15 s (`monitoring/prometheus.yml`, alert rules in
+`monitoring/alerts.yml`) and Grafana shows the provisioned *CodeGuardian AI* dashboard: scans, gate
+decisions, findings by severity/type, scan time, AI tokens, agent calls, false alarms removed.
+
+```powershell
+$env:A2A_AUTH_SECRET = "<40 random characters>"; $env:GRAFANA_ADMIN_PASSWORD = "<password>"; $env:USE_LLM = "false"
+docker compose up --build -d --wait
+```
+
+Prometheus http://127.0.0.1:9090 (Status → Targets), Grafana http://127.0.0.1:3001 (admin). In Azure the
+same metrics go to Application Insights instead.
+
+Also started: **node-exporter** + **cAdvisor** (machine and per-container CPU/memory; Grafana templates
+*Node Exporter Full* 1860 and *Cadvisor exporter* 14282), **Alertmanager** (Prometheus alerts → Slack when
+`$env:SLACK_WEBHOOK_URL` is set; http://127.0.0.1:9093). Logs: `docker-compose.elk.yml` adds Elasticsearch, Logstash,
+Kibana and Filebeat; every log line carries `scan_id`. One command for all of it locally: `monitoring\start.ps1`
+(Kibana password in the gitignored `.env.monitoring`). Custom dashboard *CodeGuardian AI - monitoring*:
+Platform Health, Agent Performance, LLM Usage and Cost, PR Gate and Quality, Errors and Logs.
+Deployment to an Azure VM:
+`infra/vm/deploy.ps1`. Step-by-step guide: [docs/monitoring_guide.md](docs/monitoring_guide.md).
+
 ## Configuration reference
 
 Read by `common/config.py` (env vars > `.env` > `infra/phase1-outputs.env`). Main keys:
@@ -176,6 +201,7 @@ Summary of results: [docs/evaluation_sheet.md](docs/evaluation_sheet.md).
 
 ```
 common/          Finding model, config, logging, Azure clients, evidence, A2A auth/server/client, telemetry
+monitoring/      prometheus.yml, alerts.yml, grafana/ (provisioning + dashboard) for docker compose
 mcp_servers/     repo_mcp, analysis_mcp, github_mcp (MCP over HTTP)
 rag/             knowledge documents, chunking, ingest, hybrid retrieval tool
 memory/          Cosmos DB tables, store, finding tracking, feedback API, LangGraph checkpointer

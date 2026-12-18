@@ -1,0 +1,20 @@
+# Logs from the ELK stack (docker-compose.elk.yml). Read-only user cg_grafana (created by elk setup).
+# Without the ELK stack this data source is simply unreachable; the metrics dashboards are unaffected.
+apiVersion: 1
+datasources:
+  - name: Elasticsearch (logs)
+    uid: elasticsearch
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    basicAuth: true
+    basicAuthUser: cg_grafana
+    secureJsonData:
+      basicAuthPassword: $GRAFANA_ES_PASSWORD
+    jsonData:
+      index: codeguardian-logs-*
+      timeField: "@timestamp"
+      logMessageField: message
+      logLevelField: level
+      maxConcurrentShardRequests: 5
+    editable: false
